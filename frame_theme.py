@@ -24,9 +24,13 @@ _STATIC = {
     "light": ["inter-light.otf", "inter-light.ttf", "segoeuil.ttf", "dejavusans-extralight.ttf", "dejavusans.ttf"],
     "regular": ["inter-regular.otf", "inter-regular.ttf", "segoeui.ttf", "dejavusans.ttf"],
     "semibold": ["inter-semibold.otf", "inter-semibold.ttf", "seguisb.ttf", "dejavusans-bold.ttf"],
+    # Inter Display: the leaner cut for large text (title date and "years ago")
+    "display": ["interdisplay-medium.otf", "inter-medium.otf", "seguisb.ttf", "dejavusans-bold.ttf"],
+    "display-thin": ["interdisplay-extralight.otf", "inter-extralight.otf", "segoeuil.ttf", "dejavusans-extralight.ttf",
+                     "dejavusans.ttf"],
 }
 _VARIABLE = ["intervariable.ttf", "inter[opsz,wght].ttf", "inter-variable.ttf"]
-_WEIGHT = {"light": 300, "regular": 400, "semibold": 600}
+_WEIGHT = {"light": 300, "regular": 400, "semibold": 600, "display": 500, "display-thin": 200}
 
 
 @lru_cache(maxsize=1)
@@ -393,15 +397,23 @@ def fade(canvas: Image.Image, box: tuple[int, int, int, int], height: int, stren
     canvas.paste((0, 0, 0), (x0, y1 - height), g.resize((x1 - x0, height)))
 
 
+CAPTION_TEXT_W = 720   # fixed text width of the caption panel (4K px at s = 1)
+BADGE_TEXT_W = 300     # fixed text width of the location capsule
+
+
 def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], scale: float = 1.0,
                text_scale: float = 0.8, card: bool | str = "liquid", globe_pos: str = "top",
-               qr_url: str = "", qr_size: int = 0, badge_style: str = "capsule") -> None:
+               qr_url: str = "", qr_size: int = 0, badge_style: str = "capsule",
+               qr_enabled: bool | None = None) -> None:
     """Caption in the bottom-left of `box`.
     card: "liquid" = caption on a smoked liquid-glass panel and the QR code on a glass tile;
     True/"frosted" = frosted card; False/"off" = no card, a soft fade and text shadow instead.
     globe_pos: "top" = small globe with the country name beneath it in the top-right corner;
     "corner" = the same in the bottom-right corner; "text" = globe left of the text.
-    qr_url/qr_size: QR code in the bottom-right corner, level with the bottom of the text.
+    qr_url/qr_size: QR code in the bottom-right corner, level with the bottom of the text. With card="liquid"
+    the code is exactly as tall as the caption pill and qr_size is not used.
+    qr_enabled: whether the QR feature is switched on (default: a QR url was given). Only when it is off
+    does the capsule move from the top-right corner to the bottom right, where the QR code would sit.
     badge_style (top position): "capsule" = country and globe side by side in a liquid-glass capsule;
     "stack" = globe with the country beneath it, no background."""
     x0, by0, x1, y1 = box
@@ -412,50 +424,54 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     if not card and not liquid:
         fade(canvas, box, int(900 * scale), 200)
     d = ImageDraw.Draw(canvas)
-    f_head, f_sub = font("semibold", int(74 * t)), font("light", int(74 * t))
+    f_head, f_sub = font("display", int(55 * t)), font("display-thin", int(55 * t))
     f_date, f_alb = font("regular", int(54 * t)), font("semibold", int(36 * t))
     track = 5 * t
     gsize, pad, gap, margin = int(230 * s), int(54 * s), int(56 * s), int(120 * s)
     has_gps = info.get("lat") is not None and info.get("lon") is not None
-    badge = globe_pos in ("top", "corner") and (has_gps or info.get("country"))
+    badge = globe_pos in ("top", "corner") and (has_gps or info.get("country") or info.get("place"))
     corner = globe_pos == "corner"
     has_globe = has_gps and globe_pos == "text"
     gw = gsize + gap if has_globe else 0
     badge_w = int(300 * s) if corner and badge else 0  # bottom badge takes room from the text line
-    qr_px = int(qr_size * s) if qr_url and qr_size else 0
+    cap_h = int(143 * s) + 2 * int(17 * s)        # height of the location capsule = height of every pill
+    # liquid: the QR code is exactly as tall as the pills; otherwise it uses qr_size
+    qr_px = (cap_h if liquid else int(qr_size * s)) if qr_url and (qr_size or liquid) else 0
     qr_gap = int(50 * s) if qr_px else 0
-    qr_inset = int(18 * s) if liquid and qr_px else 0  # glass tile around the QR code
-    qr_gap += 2 * qr_inset
     max_tw = (x1 - x0) - 2 * margin - 2 * pad - gw - badge_w - qr_px - qr_gap
 
+    # Fixed text width: every panel has the same size; longer text ends in "…".
+    tw = min(max_tw, int(CAPTION_TEXT_W * s))
     head, sub = info.get("head", ""), info.get("sub", "")
-    head = _fit(d, head, f_head, max_tw)
-    sub_gap = 22 * t
+    head = _fit(d, head, f_head, tw)
+    sub_gap = 15 * t
     head_w = d.textlength(head, font=f_head)
     if sub:
-        sub = _fit(d, sub, f_sub, max_tw - head_w - sub_gap) if max_tw - head_w - sub_gap > 80 * t else ""
-    line2 = _fit(d, info.get("line2", ""), f_date, max_tw)
-    album = _fit(d, info.get("album", "").upper(), f_alb, max_tw, track)
-
-    tw = max(head_w + ((sub_gap + d.textlength(sub, font=f_sub)) if sub else 0),
-             d.textlength(line2, font=f_date) if line2 else 0,
-             (d.textlength(album, font=f_alb) + track * len(album)) if album else 0)
-    lines_h = [int(96 * t), int(74 * t) if line2 else 0, int(50 * t) if album else 0]
+        sub = _fit(d, sub, f_sub, tw - head_w - sub_gap) if tw - head_w - sub_gap > 80 * t else ""
+    line2 = _fit(d, info.get("line2", ""), f_date, tw)
+    album = _fit(d, info.get("album", "").upper(), f_alb, tw, track)
+    lines_h = [int(70 * t), int(74 * t) if line2 else 0, int(50 * t) if album else 0]
     ch = max(gsize if has_globe else 0, sum(lines_h)) + 2 * pad
-    cw = pad + gw + tw + pad
+    px_extra = 0
+    if liquid:
+        # All pills: caption, QR code and location capsule share one height; the caption is a capsule too.
+        ch = max(cap_h, sum(lines_h) + 2 * int(22 * s))
+        px_extra = int(ch * 0.16)
+        qr_px = ch if qr_px else 0
+    cw = pad + px_extra + gw + tw + pad + px_extra
     cx0, cy1 = x0 + margin, y1 - margin
     ink = ((255, 255, 255), (222, 222, 222), (235, 235, 235), (210, 205, 198))
     if card:
         frosted(canvas, (cx0, cy1 - ch, cx0 + cw, cy1), radius=int(34 * s))
     elif liquid:
-        bright = liquid_glass(canvas, (cx0, cy1 - ch, cx0 + cw, cy1), int(44 * s), s, smoke=0.22)
+        bright = liquid_glass(canvas, (cx0, cy1 - ch, cx0 + cw, cy1), ch // 2, s, smoke=0.22)
         if bright > 165:  # very bright glass: dark text instead
             ink = ((30, 33, 38), (70, 74, 80), (50, 54, 60), (90, 94, 100))
     if has_globe:
         g = globe(info["lat"], info["lon"], gsize)
         canvas.paste(g, (cx0 + pad, cy1 - pad - gsize - (ch - 2 * pad - gsize) // 2), g)
 
-    tx = cx0 + pad + gw
+    tx = cx0 + pad + px_extra + gw
     y = cy1 - pad - sum(lines_h) - (ch - 2 * pad - sum(lines_h)) // 2 + int(6 * t)
 
     # Text goes on its own layer; without the card it gets a soft shadow underneath.
@@ -478,14 +494,16 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     _paste_with_shadow(canvas, layer, (lx0, ly0), s, shadow=not card and not liquid)
 
     text_bottom = y + sum(lines_h) - int(4 * t)
-    if qr_px and liquid:
-        tile = qr_px + 2 * qr_inset
-        liquid_glass(canvas, (x1 - margin - tile, cy1 - tile, x1 - margin, cy1), int(30 * s), s)
-        stamp_qr(canvas, qr_url, x1 - margin - qr_inset, cy1 - qr_inset, qr_px)
+    if qr_px and liquid:  # no glass behind the code, just the code itself, level with the caption pill
+        stamp_qr(canvas, qr_url, x1 - margin, cy1, qr_px)
     elif qr_px:
         stamp_qr(canvas, qr_url, x1 - margin, text_bottom, qr_px)
     if badge and globe_pos == "top" and badge_style == "capsule":
-        _capsule_badge(canvas, info, right=x1 - margin, top=by0 + margin, s=s, t=t, has_gps=has_gps)
+        # QR feature switched off: the capsule takes its place, bottom right, level with the caption panel.
+        if qr_enabled is None:
+            qr_enabled = bool(qr_url)
+        cap_top = by0 + margin if qr_enabled else cy1 - cap_h
+        _capsule_badge(canvas, info, right=x1 - margin, top=cap_top, s=s, t=t, has_gps=has_gps)
     elif badge and globe_pos == "top":
         _corner_badge(canvas, info, right=x1 - margin, top=by0 + margin, s=s, t=t, card=card, has_gps=has_gps)
     elif badge_w:
@@ -548,18 +566,23 @@ def _corner_badge(canvas: Image.Image, info: dict, right: int, s: float, t: floa
 
 
 def _capsule_badge(canvas: Image.Image, info: dict, right: int, top: int, s: float, t: float, has_gps: bool) -> None:
-    """Liquid-glass capsule in the top-right corner: country name on the left, globe on the right."""
+    """Liquid-glass capsule in the top-right corner: the place (town over country) on the left, globe on the right."""
+    place = info.get("place") or ""
     country = (info.get("country") or "").upper()
     gsize = int(143 * s)
     inset = int(17 * s)
     h = gsize + 2 * inset
-    f_c = font("semibold", int(38 * t))
+    f_p = font("regular", int(50 * t))
+    f_c = font("semibold", int(34 * t))
     track = 6 * t
     d = ImageDraw.Draw(canvas)
-    tw = d.textlength(country, font=f_c) + track * max(0, len(country) - 1) if country else 0
-    left_pad = int(43 * s)
-    if has_gps and country:
-        w = int(left_pad + tw + int(48 * s) + gsize + inset)
+    left_pad = int(46 * s)
+    # Fixed size: the text area is always BADGE_TEXT_W wide; longer names end in "…".
+    tw = int(BADGE_TEXT_W * s) if (place or country) else 0
+    place = _fit(d, place, f_p, tw) if place else ""
+    country = _fit(d, country, f_c, tw, track) if country else ""
+    if has_gps and tw:
+        w = int(left_pad + tw + int(40 * s) + gsize + inset)
     elif has_gps:
         w = h
     else:
@@ -576,11 +599,21 @@ def _capsule_badge(canvas: Image.Image, info: dict, right: int, top: int, s: flo
         gx, gy = right - inset - gsize, top + inset
         canvas.paste(shadow, (gx - 20, gy - 20 + int(3 * s)), shadow)
         canvas.paste(g, (gx, gy), g)
+    if not tw:
+        return
+    dark = bright > 165
+    ink, ink2 = ((34, 38, 44), (80, 84, 92)) if dark else ((252, 250, 246), (222, 218, 210))
+    x = x0 + left_pad
+    # vertical layout: town and country as one block centred in the capsule
+    hp = int(f_p.size * 1.15) if place else 0
+    hc = int(f_c.size * 1.1) if country else 0
+    gap = int(10 * t) if place and country else 0
+    y = top + (h - (hp + gap + hc)) / 2
+    if place:
+        d.text((x, y - f_p.size * 0.12), place, font=f_p, fill=ink)
+        y += hp + gap
     if country:
-        ink = (34, 38, 44) if bright > 165 else (250, 248, 244)
-        asc, desc = f_c.getmetrics()
-        x = x0 + left_pad
-        y = top + h / 2 - (asc + desc) / 2 + int(2 * t)
+        cx = x
         for ch in country:
-            d.text((x, y), ch, font=f_c, fill=ink)
-            x += d.textlength(ch, font=f_c) + track
+            d.text((cx, y - f_c.size * 0.1), ch, font=f_c, fill=ink2 if place else ink)
+            cx += d.textlength(ch, font=f_c) + track

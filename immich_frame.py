@@ -105,7 +105,7 @@ class Config:
     # Small QR code on each photo that opens it in Immich. The link uses IMMICH_PUBLIC_URL
     # (the address your phone reaches Immich at), falling back to IMMICH_URL.
     qr_code: bool = _env_bool("QR_CODE", False)
-    qr_size: int = int(os.getenv("QR_SIZE", "170"))  # px on the 4K canvas
+    qr_size: int = 170  # px on the 4K canvas (classic and layout themes; the glass pills set their own size)
     # app    = https://my.immich.app/photos/<id>: opens the photo in the Immich app (universal/app link)
     # web    = <IMMICH_PUBLIC_URL>/photos/<id>: your own server in the browser
     # scheme = immich://asset?id=<id>: the app's own scheme (some camera apps won't open it)
@@ -398,6 +398,14 @@ def caption_info(asset: dict, immich: Immich, cfg: Config) -> dict:
             place = city
         else:
             place = ", ".join(x for x in (city, country if (abroad or not city) else "") if x)
+    lat, lon = exif.get("latitude"), exif.get("longitude")
+    show = cfg.globe == "always" or (cfg.globe == "abroad" and abroad)
+    # Glass capsule on top: all location info (town and country) goes up there, beside the globe.
+    capsule = (cfg.theme == "glass" and cfg.globe_position == "top" and cfg.globe_badge == "capsule"
+               and cfg.globe != "off" and "location" in fields and show and (city or country or lat is not None))
+    badge_place = ""
+    if capsule:
+        badge_place, place = city, ""
     head, sub, line2 = date_txt, (f"·  {ago}" if ago else ""), place
     if not head:
         head, sub, line2 = place, "", ""
@@ -407,9 +415,7 @@ def caption_info(asset: dict, immich: Immich, cfg: Config) -> dict:
         names = [n for n in (clean_text(x) for x in immich.album_names(asset["id"])) if n]
         album = names[0] if names else ""
 
-    lat, lon = exif.get("latitude"), exif.get("longitude")
-    show = cfg.globe == "always" or (cfg.globe == "abroad" and abroad)
-    return {"head": head, "sub": sub, "line2": line2, "album": album,
+    return {"place": badge_place, "head": head, "sub": sub, "line2": line2, "album": album,
             "country": country if corner and "location" in fields and show else "",
             "lat": lat if show else None, "lon": lon if show else None}
 
@@ -547,7 +553,7 @@ def build_picture(immich: Immich, cfg: Config) -> tuple[bytes, list[str]]:
                 frame_theme.draw_glass(out, info, box, scale=cfg.caption_size / 56,
                                        text_scale=cfg.text_scale, card=cfg.card,
                                        globe_pos=cfg.globe_position, qr_url=url, qr_size=cfg.qr_size,
-                                       badge_style=cfg.globe_badge)
+                                       badge_style=cfg.globe_badge, qr_enabled=cfg.qr_code)
                 return
         else:
             draw_caption(out, caption_lines(asset, immich, cfg), cfg, box)
@@ -786,8 +792,7 @@ def main() -> None:
 
     log.info("Showing random Immich photos on %s every %g min", cfg.tv_host, cfg.interval_minutes)
     if cfg.qr_code:
-        log.info("QR code on: %s link (%s), %d px", cfg.qr_link,
-                 photo_url({"id": "<id>"}, cfg), cfg.qr_size)
+        log.info("QR code on: %s link (%s)", cfg.qr_link, photo_url({"id": "<id>"}, cfg))
     if cfg.show_caption and cfg.theme == "glass":
         log.info("Caption theme: glass, card %s, text %g, globe %s (%s), font %s", cfg.card,
                  cfg.text_scale, cfg.globe, cfg.globe_position, frame_theme.font_name())
