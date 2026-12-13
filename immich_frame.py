@@ -97,6 +97,11 @@ class Config:
     globe_position: str = os.getenv("GLOBE_POSITION", "corner").lower()  # corner | text  # glass theme: frosted card behind the caption
     text_scale: float = float(os.getenv("TEXT_SCALE", "0.68"))  # glass theme: text size (1.0 = first version)
     home_country: str = os.getenv("HOME_COUNTRY", "Germany")  # country name as Immich gives it (English)
+    # Small QR code on each photo that opens it in Immich. The link uses IMMICH_PUBLIC_URL
+    # (the address your phone reaches Immich at), falling back to IMMICH_URL.
+    qr_code: bool = _env_bool("QR_CODE", False)
+    qr_size: int = int(os.getenv("QR_SIZE", "170"))  # px on the 4K canvas
+    immich_public_url: str = os.getenv("IMMICH_PUBLIC_URL", "").rstrip("/")
 
     data_dir: Path = Path(os.getenv("DATA_DIR", "./data"))
 
@@ -342,6 +347,14 @@ def _years_ago(ymd: tuple[int, int, int], lang: str) -> str:
     return "this year" if years <= 0 else ("1 year ago" if years == 1 else f"{years} years ago")
 
 
+def photo_url(asset: dict, cfg: Config) -> str:
+    """Link that opens the photo in Immich (web, or the app if it handles the address)."""
+    if not cfg.qr_code:
+        return ""
+    base = cfg.immich_public_url or cfg.immich_url.rstrip("/")
+    return f"{base}/photos/{asset['id']}"
+
+
 def caption_info(asset: dict, immich: Immich, cfg: Config) -> dict:
     """Data for the glass theme: headline (place), country, date line, album, GPS."""
     exif = asset.get("exifInfo") or {}
@@ -400,7 +413,8 @@ def layout_info(asset: dict, img: Image.Image, immich: Immich, cfg: Config) -> d
     return {"img": img, "date": _format_date(ymd, cfg.caption_lang) if ymd else "",
             "day": ymd[2] if ymd else 0, "month": months[ymd[1] - 1] if ymd else "", "year": ymd[0] if ymd else 0,
             "place": place, "city": city, "country": country if abroad else "", "album": album,
-            "lat": exif.get("latitude") if show_globe else None, "lon": exif.get("longitude") if show_globe else None}
+            "lat": exif.get("latitude") if show_globe else None, "lon": exif.get("longitude") if show_globe else None,
+            "url": photo_url(asset, cfg), "qr_size": cfg.qr_size}
 
 
 def caption_lines(asset: dict, immich: Immich, cfg: Config) -> list[str]:
@@ -502,15 +516,22 @@ def build_picture(immich: Immich, cfg: Config) -> tuple[bytes, list[str]]:
 
     def caption(out: Image.Image, asset: dict, box: tuple[int, int, int, int]) -> None:
         if not cfg.show_caption:
+            if cfg.qr_code:
+                frame_theme.stamp_qr(out, photo_url(asset, cfg), box[2] - 90, box[3] - 90, cfg.qr_size)
             return
+        url = photo_url(asset, cfg)
         if cfg.theme == "glass":
             info = caption_info(asset, immich, cfg)
             if info["head"]:
                 frame_theme.draw_glass(out, info, box, scale=cfg.caption_size / 56,
                                        text_scale=cfg.text_scale, card=cfg.card,
-                                       globe_pos=cfg.globe_position)
+                                       globe_pos=cfg.globe_position, qr_url=url, qr_size=cfg.qr_size)
+                return
         else:
             draw_caption(out, caption_lines(asset, immich, cfg), cfg, box)
+        if url:  # classic theme, or glass without caption text
+            margin = int(cfg.caption_size * 1.6)
+            frame_theme.stamp_qr(out, url, box[2] - margin, box[3] - margin, cfg.qr_size)
 
     full = (0, 0, TV_W, TV_H)
 
@@ -721,6 +742,8 @@ def main() -> None:
     signal.signal(signal.SIGINT, _stop)
 
     log.info("Showing random Immich photos on %s every %g min", cfg.tv_host, cfg.interval_minutes)
+    if cfg.qr_code:
+        log.info("QR code on: links to %s/photos/<id>, %d px", cfg.immich_public_url or cfg.immich_url, cfg.qr_size)
     if cfg.show_caption and cfg.theme == "glass":
         log.info("Caption theme: glass, card %s, text %g, globe %s (%s), font %s", "on" if cfg.card else "off",
                  cfg.text_scale, cfg.globe, cfg.globe_position, frame_theme.font_name())

@@ -7,7 +7,8 @@ THEME=polaroid   prints lying on paper, handwritten caption
 THEME=colormat   mat in a calm tint of the photo's own colour, caption below
 
 render(theme, photos) takes one photo (landscape or single portrait) or two (a portrait pair).
-Each photo is a dict: img, date, day, month, year, place, city, country (only abroad), album, lat, lon.
+Each photo is a dict: img, date, day, month, year, place, city, country (only abroad), album, lat, lon,
+and optionally url + qr_size for a QR code that opens the photo.
 """
 from __future__ import annotations
 
@@ -101,6 +102,15 @@ def join(*parts, sep="  ·  "):
     return sep.join(p for p in parts if p)
 
 
+QR_INSET = 48
+
+
+def qr(canvas, p, right, bottom):
+    """The photo's QR code (if any) with its bottom-right corner QR_INSET px inside (right, bottom)."""
+    if p.get("url") and p.get("qr_size"):
+        frame_theme.stamp_qr(canvas, p["url"], right - QR_INSET, bottom - QR_INSET, p["qr_size"])
+
+
 def has_gps(p):
     return p.get("lat") is not None and p.get("lon") is not None
 
@@ -125,6 +135,7 @@ def gallery(photos):
         shadow(c, (x, y, x + pic.width, y + pic.height), radius=30, offset=(0, 14), opacity=70)
         c.paste(pic, (x, y))
         d.rectangle((x - 1, y - 1, x + pic.width, y + pic.height), outline=(200, 195, 186), width=2)
+        qr(c, p, x + pic.width, y + pic.height)
         cx, ly = x + pic.width // 2, y + pic.height + 80
         title = clip(d, (p["city"] or p["place"] or p["date"]).upper(), f_place, pic.width / 1.3)
         tracked(d, (cx, ly), title, f_place, (60, 55, 50), 9, "m")
@@ -143,6 +154,7 @@ def editorial(photos):
         src = p["img"]
         pw = int(W * 0.70) if src.width >= src.height else min(int(W * 0.55), int(H * src.width / src.height))
         c.paste(fit(src, pw, H), (0, 0))
+        qr(c, p, pw, H)
         tx, max_w = pw + 150, W - pw - 300
         y = 470
         if p["day"]:
@@ -166,6 +178,8 @@ def editorial(photos):
     pw = int(W * 0.36)
     c.paste(fit(photos[0]["img"], pw, H), (0, 0))
     c.paste(fit(photos[1]["img"], pw, H), (W - pw, 0))
+    qr(c, photos[0], pw, H)
+    qr(c, photos[1], W, H)
     cx, max_w = W // 2, W - 2 * pw - 160
     f_date, f_place, f_alb = face("serif", 78), face("serif_italic", 58), face("serif", 44)
     # One block per photo; empty lines (no GPS, no album) are left out so nothing leaves a gap.
@@ -208,6 +222,7 @@ def cinema(photos):
         y = 170
         shadow(c, (x, y, x + pic.width, y + pic.height), radius=60, offset=(0, 30), opacity=150)
         c.paste(pic, (x, y))
+        qr(c, p, x + pic.width, y + pic.height)
         cx, ty = x + pic.width // 2, y + pic.height + 95
         title = clip(d, (p["place"] or p["date"]).upper(), f_place, pic.width)
         tracked(d, (cx, ty), title, f_place, (235, 235, 235), 12, "m")
@@ -244,7 +259,10 @@ def polaroid(photos):
         card = Image.new("RGB", (pic.width + border * 2, pic.height + border + bottom), (252, 251, 247))
         card.paste(pic, (border, border))
         cd = ImageDraw.Draw(card)
-        max_w = pic.width - 20
+        qs = min(p.get("qr_size") or 0, bottom - 80) if p.get("url") else 0
+        max_w = pic.width - 20 - (qs + 40 if qs else 0)
+        if qs:
+            frame_theme.stamp_qr(card, p["url"], border + pic.width, pic.height + border + 40 + qs, qs)
         line1 = join(p["city"] or p["place"], p["date"], sep=", ")
         cd.text((border + 10, pic.height + border + 50), clip(cd, line1, hand, max_w), font=hand, fill=(55, 60, 90))
         cd.text((border + 10, pic.height + border + 170), clip(cd, p["album"], small, max_w), font=small,
@@ -277,6 +295,7 @@ def colormat(photos):
     for x, pic, p in zip(xs, pics, photos):
         y = (H - pic.height) // 2 - 60
         c.paste(pic, (x, y))
+        qr(c, p, x + pic.width, y + pic.height)
         ty = y + pic.height + 70
         d.text((x, ty), clip(d, p["date"] or p["place"], f_date, pic.width), font=f_date, fill=ink)
         line = join(p["place"] if p["date"] else "", p["album"])

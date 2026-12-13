@@ -119,6 +119,36 @@ def globe(lat: float, lon: float, size: int) -> Image.Image:
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
+# --------------------------------------------------------------------------- QR code
+@lru_cache(maxsize=16)
+def qr_tile(url: str, size: int) -> Image.Image:
+    """QR code for `url` as an RGBA tile of `size` px: dark modules on a soft white rounded square.
+    Dark-on-light, because many phone scanners can't read inverted codes."""
+    import segno  # imported here, so the service still starts if the package is missing and QR is off
+    m = segno.make(url, error="l", micro=False).matrix
+    quiet = 2
+    n = len(m) + 2 * quiet
+    ss = 4
+    S = size * ss
+    tile = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(tile)
+    d.rounded_rectangle((0, 0, S - 1, S - 1), radius=int(S * 0.08), fill=(250, 248, 244, 225))
+    cell = S / n
+    for r, row in enumerate(m):
+        for c, v in enumerate(row):
+            if v:
+                x, y = (c + quiet) * cell, (r + quiet) * cell
+                d.rectangle((x, y, x + cell, y + cell), fill=(28, 28, 30, 255))
+    return tile.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def stamp_qr(canvas: Image.Image, url: str, right: int, bottom: int, size: int) -> None:
+    """QR tile with its bottom-right corner at (right, bottom)."""
+    if url:
+        t = qr_tile(url, size)
+        canvas.paste(t, (int(right - size), int(bottom - size)), t)
+
+
 # --------------------------------------------------------------------------- card
 def frosted(canvas: Image.Image, rect, radius: int, darken: float = 0.50) -> None:
     x0, y0, x1, y1 = [int(v) for v in rect]
@@ -150,9 +180,11 @@ def fade(canvas: Image.Image, box: tuple[int, int, int, int], height: int, stren
 
 
 def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], scale: float = 1.0,
-               text_scale: float = 0.8, card: bool = True, globe_pos: str = "corner") -> None:
+               text_scale: float = 0.8, card: bool = True, globe_pos: str = "corner",
+               qr_url: str = "", qr_size: int = 0) -> None:
     """Caption in the bottom-left of `box`. card=False: no frosted card, a soft fade and text shadow instead.
-    globe_pos: "corner" = small globe with the country name in the bottom-right corner; "text" = globe left of the text."""
+    globe_pos: "corner" = small globe with the country name in the bottom-right corner; "text" = globe left of the text.
+    qr_url/qr_size: QR code in the bottom-right corner (the corner globe moves to its left)."""
     x0, _, x1, y1 = box
     t = scale * text_scale          # text sizes
     s = scale * (1 + text_scale) / 2  # globe, padding: shrink half as much as the text
@@ -168,7 +200,9 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     has_globe = has_gps and not corner
     gw = gsize + gap if has_globe else 0
     badge_w = int(300 * s) if corner and (has_gps or info.get("country")) else 0
-    max_tw = (x1 - x0) - 2 * margin - 2 * pad - gw - badge_w
+    qr_px = int(qr_size * s) if qr_url and qr_size else 0
+    qr_gap = int(50 * s) if qr_px else 0
+    max_tw = (x1 - x0) - 2 * margin - 2 * pad - gw - badge_w - qr_px - qr_gap
 
     head, sub = info.get("head", ""), info.get("sub", "")
     head = _fit(d, head, f_head, max_tw)
@@ -214,8 +248,11 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
             x += ld.textlength(ch_, font=f_alb) + track
     _paste_with_shadow(canvas, layer, (lx0, ly0), s, shadow=not card)
 
+    text_bottom = y + sum(lines_h) - int(4 * t)
+    if qr_px:
+        stamp_qr(canvas, qr_url, x1 - margin, text_bottom, qr_px)
     if badge_w:
-        _corner_badge(canvas, info, right=x1 - margin - (pad if card else 0), bottom=y + sum(lines_h) - int(4 * t),
+        _corner_badge(canvas, info, right=x1 - margin - (pad if card else 0) - qr_px - qr_gap, bottom=text_bottom,
                       s=s, t=t, card=card, has_gps=has_gps)
 
 
