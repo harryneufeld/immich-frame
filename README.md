@@ -1,0 +1,88 @@
+# immich-frame
+
+Random photos from your **Immich** library on **Samsung The Frame** in Art Mode, like Chromecast's Ambient Mode does with Google Photos.
+
+Every few minutes it:
+
+1. Picks a random photo from Immich. You can limit it to albums, people or favourites.
+2. Turns it into a 4K picture:
+   - landscape photos fill the screen
+   - two portrait photos go side by side, like Chromecast
+   - captions show the **date**, **place** (city, region, country) and **album**
+3. Uploads it to the Frame's *My Photos* and shows it.
+4. Deletes the pictures it uploaded earlier, so the TV's storage doesn't fill up.
+
+If someone is watching normal TV, it waits and doesn't change anything.
+
+## What you need
+
+- A Samsung The Frame on your home network. Give it a fixed IP address in your router.
+- Immich running somewhere on the same network.
+- A machine that is always on and runs Docker, such as the Immich server, a NAS or a Raspberry Pi.
+
+## Setup
+
+1. **Create an Immich API key.** In Immich, go to *Account Settings → API Keys → New API Key*. It needs these permissions: `asset.read`, `asset.view`, `asset.download` and `album.read`.
+2. **Copy this folder** to the Docker machine and create your config:
+   ```sh
+   cp .env.example .env
+   nano .env        # fill in IMMICH_URL, IMMICH_API_KEY, TV_HOST
+   ```
+3. **Turn the TV on**, either in Art Mode or normal TV mode, then start the service:
+   ```sh
+   docker compose up -d --build
+   docker compose logs -f
+   ```
+4. **Allow the connection on the TV.** The first time, the Frame shows a pop-up asking to allow "ImmichFrame". Accept it with the remote. The pairing token is saved in `./data/tv-token.txt`, so you only do this once.
+
+   If you missed the pop-up, go to *Settings → General → External Device Manager → Device Connection Manager*. Set *Access Notification* to "First time only" and remove any "Denied" entry.
+
+## Choosing photos
+
+| Setting | Example | Meaning |
+|---|---|---|
+| `IMMICH_ALBUMS` | `Summer 2025, Family` | Only these albums, by name as shown in Immich (upper/lower case doesn't matter). Each round picks one of them at random. Misspelled names are reported in the log. |
+| `ALBUM_WEIGHTING` | `photos` | `photos`: albums are picked in proportion to their size, so every photo has about the same chance. `equal`: every album equally often. |
+| `IMMICH_ALBUM_IDS` | `3f2a…,9bc1…` | Only these albums. Copy an album's ID from its URL in Immich (`/albums/<id>`). Each round picks one album at random. |
+| `IMMICH_PERSON_IDS` | `a1b2…` | Only photos with these people (`/people/<id>`). |
+| `IMMICH_FAVORITES_ONLY` | `true` | Only favourites. |
+
+## Captions
+
+| Setting | Default | |
+|---|---|---|
+| `SHOW_CAPTION` | `true` | Set to `false` for clean pictures. |
+| `CAPTION_FIELDS` | `date,location,album` | Any of `date`, `location`, `album`, `people`, `description`. The order you list them is the order of the lines. |
+| `CAPTION_LANG` | `en` | `de` writes German month names, country names and "vor 5 Jahren", for example "14. Juli 2023". |
+| `CAPTION_SIZE` | `56` | Text size in pixels on the 4K picture (the glass card scales with it). |
+| `THEME` | `glass` | `glass`: small globe, the date (and "years ago") as title, then the place, then the album. `classic`: plain lines on a soft fade (shows all `CAPTION_FIELDS`, including `people` and `description`). The full-picture themes lay out photo and caption together: `gallery` (white mat, museum label), `editorial` (photo beside a panel in the photo's colour, big date, small globe), `cinema` (whole photo on a blurred copy of itself), `polaroid` (prints on paper, handwritten caption), `colormat` (mat tinted in the photo's colour). They use `CAPTION_FIELDS` date, location and album; `CARD`, `TEXT_SCALE` and `GLOBE_POSITION` only apply to glass. |
+| `GLOBE` | `always` | Glass theme: `always`, `abroad` (only for photos outside `HOME_COUNTRY`) or `off`. Needs GPS data in the photo. |
+| `GLOBE_POSITION` | `corner` | Glass theme: `corner` puts a small globe with the country name beneath it in the bottom-right corner (the caption then shows just the town); `text` puts the globe left of the caption. |
+| `CARD` | `on` | Glass theme: frosted card behind the caption. `off` keeps just a soft dark fade and a text shadow. |
+| `TEXT_SCALE` | `0.68` | Glass theme: size of the caption text (the globe shrinks half as much). |
+| `HOME_COUNTRY` | `Germany` | Country name as Immich gives it. At home the caption shows just the town; abroad it adds the country, for example "Costa Calma, Spain". |
+
+The place comes from the photo's GPS data, which Immich turns into city, region and country. Photos without GPS data simply have no place line.
+
+## Other settings
+
+`INTERVAL_MINUTES`, `PORTRAIT_MODE` (`pair`/`blur`/`crop`), `LANDSCAPE_MODE` (`crop`/`blur`), `MATTE` (`none`, or a Samsung matte such as `modern_polar`), `ONLY_IN_ART_MODE` and `KEEP_UPLOADED`. All of them are described in `.env.example`.
+
+## Try it without the TV
+
+This builds one picture and saves it to a file, without touching the TV:
+
+```sh
+pip install -r requirements.txt
+IMMICH_URL=http://… IMMICH_API_KEY=… python immich_frame.py --preview test.jpg
+```
+
+## Good to know
+
+- **The TV must be in Art Mode or switched on.** When the Frame is fully off (long press on the power button), it can't be reached. The script logs this and tries again next round.
+- **Art Mode on 2024 and newer Frames.** Samsung changed the Art Mode API in recent firmware. If uploads fail, change the `samsungtvws` line in `requirements.txt` to the fork mentioned there, then rebuild.
+- **Let the TV handle brightness.** The Frame's own Art Mode settings, such as the brightness sensor and the motion sensor that turns the screen off, keep working as normal.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

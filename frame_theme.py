@@ -1,0 +1,261 @@
+"""Caption theme "glass": frosted card with a small globe, place as headline, date and album below.
+
+draw_glass(img, info, box, scale) draws one card in the bottom-left corner of `box`.
+`info` is a dict with: head, sub, line2, album (strings, may be empty) and lat, lon (or None).
+Sizes are for the 3840x2160 canvas at scale 1.0.
+"""
+from __future__ import annotations
+
+import math
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+ACCENT = (255, 176, 92)  # warm amber for the pin
+LAND_FILE = Path(__file__).with_name("assets") / "world_land.txt"
+
+
+# --------------------------------------------------------------------------- fonts
+_FONT_DIRS = [Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), Path("C:/Windows/Fonts"),
+              Path("/System/Library/Fonts"), Path("/Library/Fonts")]
+# Preferred static files per weight: Inter (Docker image, fonts-inter), Segoe UI (Windows), DejaVu (fallback)
+_STATIC = {
+    "light": ["inter-light.otf", "inter-light.ttf", "segoeuil.ttf", "dejavusans-extralight.ttf", "dejavusans.ttf"],
+    "regular": ["inter-regular.otf", "inter-regular.ttf", "segoeui.ttf", "dejavusans.ttf"],
+    "semibold": ["inter-semibold.otf", "inter-semibold.ttf", "seguisb.ttf", "dejavusans-bold.ttf"],
+}
+_VARIABLE = ["intervariable.ttf", "inter[opsz,wght].ttf", "inter-variable.ttf"]
+_WEIGHT = {"light": 300, "regular": 400, "semibold": 600}
+
+
+@lru_cache(maxsize=1)
+def _font_files() -> dict[str, str]:
+    found: dict[str, str] = {}
+    for d in _FONT_DIRS:
+        if d.is_dir():
+            for p in d.rglob("*"):
+                if p.suffix.lower() in (".ttf", ".otf"):
+                    found.setdefault(p.name.lower(), str(p))
+    return found
+
+
+@lru_cache(maxsize=32)
+def font(weight: str, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    files = _font_files()
+    # Inter as a static file first, then Inter variable, then the other fallbacks.
+    names = _STATIC[weight]
+    for name in names[:2]:
+        if name in files:
+            return ImageFont.truetype(files[name], size)
+    for name in _VARIABLE:
+        if name in files:
+            try:
+                f = ImageFont.truetype(files[name], size)
+                axes = f.get_variation_axes()
+                f.set_variation_by_axes([_WEIGHT[weight] if "eight" in str(a.get("name", "")) else a["default"]
+                                         for a in axes])
+                return f
+            except (OSError, ValueError, KeyError):
+                pass
+    for name in names[2:]:
+        if name in files:
+            return ImageFont.truetype(files[name], size)
+    return ImageFont.load_default(size=size)
+
+
+def font_name() -> str:
+    f = font("regular", 20)
+    return " ".join(f.getname()) if hasattr(f, "getname") else "default"
+
+
+# --------------------------------------------------------------------------- globe
+@lru_cache(maxsize=1)
+def _land() -> list[tuple[float, float]]:
+    pts = []
+    rows = [l.strip() for l in LAND_FILE.read_text().splitlines() if l.strip() and not l.startswith("#")]
+    for i, row in enumerate(rows):
+        for j, c in enumerate(row):
+            if c == "1":
+                pts.append((89.5 - i, -179.5 + j))
+    return pts
+
+
+def globe(lat: float, lon: float, size: int) -> Image.Image:
+    """Dotted globe turned towards (lat, lon) with an amber pin. RGBA."""
+    ss = 3
+    S = size * ss
+    R = S / 2 - 6 * ss
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    c = S / 2
+    d.ellipse((c - R, c - R, c + R, c + R), fill=(20, 30, 45, 120))
+    d.ellipse((c - R, c - R, c + R, c + R), outline=(255, 255, 255, 90), width=2 * ss)
+    lat0 = math.radians(max(-40, min(50, lat)) * 0.85)
+    lon0 = math.radians(lon)
+    sl0, cl0 = math.sin(lat0), math.cos(lat0)
+    dot = max(1.4, R / 68)
+
+    def project(la: float, lo: float) -> tuple[float, float, float]:
+        p, q = math.radians(la), math.radians(lo) - lon0
+        cosc = sl0 * math.sin(p) + cl0 * math.cos(p) * math.cos(q)
+        x = c + R * math.cos(p) * math.sin(q)
+        y = c - R * (cl0 * math.sin(p) - sl0 * math.cos(p) * math.cos(q))
+        return x, y, cosc
+
+    for la, lo in _land():
+        if abs(la) > 85:
+            continue
+        x, y, cosc = project(la, lo)
+        if cosc <= 0.02:
+            continue
+        r = dot * (0.55 + 0.45 * cosc)
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(255, 255, 255, int(90 + 160 * cosc)))
+    x, y, _ = project(lat, lon)
+    for rr, al in ((R * 0.16, 60), (R * 0.10, 110)):
+        d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=ACCENT + (al,))
+    rr = R * 0.055
+    d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=ACCENT + (255,), outline=(255, 255, 255, 255), width=2 * ss)
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
+# --------------------------------------------------------------------------- card
+def frosted(canvas: Image.Image, rect, radius: int, darken: float = 0.50) -> None:
+    x0, y0, x1, y1 = [int(v) for v in rect]
+    region = canvas.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(38))
+    region = Image.eval(region, lambda v: int(v * darken))
+    mask = Image.new("L", region.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, region.width - 1, region.height - 1), radius, fill=255)
+    canvas.paste(region, (x0, y0), mask)
+    ImageDraw.Draw(canvas, "RGBA").rounded_rectangle((x0, y0, x1, y1), radius, outline=(255, 255, 255, 46), width=2)
+
+
+def _fit(d: ImageDraw.ImageDraw, text: str, fnt, max_w: float, spacing: float = 0) -> str:
+    def width(t: str) -> float:
+        return d.textlength(t, font=fnt) + spacing * len(t)
+    if width(text) <= max_w:
+        return text
+    while text and width(text + "…") > max_w:
+        text = text[:-1]
+    return text.rstrip() + "…"
+
+
+def fade(canvas: Image.Image, box: tuple[int, int, int, int], height: int, strength: int = 200) -> None:
+    """Dark fade at the bottom of `box`, so text stays readable without a card."""
+    x0, _, x1, y1 = box
+    g = Image.new("L", (1, height))
+    for yy in range(height):
+        g.putpixel((0, yy), int(strength * ((yy / height) ** 1.8)))
+    canvas.paste((0, 0, 0), (x0, y1 - height), g.resize((x1 - x0, height)))
+
+
+def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], scale: float = 1.0,
+               text_scale: float = 0.8, card: bool = True, globe_pos: str = "corner") -> None:
+    """Caption in the bottom-left of `box`. card=False: no frosted card, a soft fade and text shadow instead.
+    globe_pos: "corner" = small globe with the country name in the bottom-right corner; "text" = globe left of the text."""
+    x0, _, x1, y1 = box
+    t = scale * text_scale          # text sizes
+    s = scale * (1 + text_scale) / 2  # globe, padding: shrink half as much as the text
+    if not card:
+        fade(canvas, box, int(900 * scale), 200)
+    d = ImageDraw.Draw(canvas)
+    f_head, f_sub = font("semibold", int(74 * t)), font("light", int(74 * t))
+    f_date, f_alb = font("regular", int(54 * t)), font("semibold", int(36 * t))
+    track = 5 * t
+    gsize, pad, gap, margin = int(230 * s), int(54 * s), int(56 * s), int(120 * s)
+    has_gps = info.get("lat") is not None and info.get("lon") is not None
+    corner = globe_pos == "corner"
+    has_globe = has_gps and not corner
+    gw = gsize + gap if has_globe else 0
+    badge_w = int(300 * s) if corner and (has_gps or info.get("country")) else 0
+    max_tw = (x1 - x0) - 2 * margin - 2 * pad - gw - badge_w
+
+    head, sub = info.get("head", ""), info.get("sub", "")
+    head = _fit(d, head, f_head, max_tw)
+    sub_gap = 22 * t
+    head_w = d.textlength(head, font=f_head)
+    if sub:
+        sub = _fit(d, sub, f_sub, max_tw - head_w - sub_gap) if max_tw - head_w - sub_gap > 80 * t else ""
+    line2 = _fit(d, info.get("line2", ""), f_date, max_tw)
+    album = _fit(d, info.get("album", "").upper(), f_alb, max_tw, track)
+
+    tw = max(head_w + ((sub_gap + d.textlength(sub, font=f_sub)) if sub else 0),
+             d.textlength(line2, font=f_date) if line2 else 0,
+             (d.textlength(album, font=f_alb) + track * len(album)) if album else 0)
+    lines_h = [int(96 * t), int(74 * t) if line2 else 0, int(50 * t) if album else 0]
+    ch = max(gsize if has_globe else 0, sum(lines_h)) + 2 * pad
+    cw = pad + gw + tw + pad
+    cx0, cy1 = x0 + margin, y1 - margin
+    if card:
+        frosted(canvas, (cx0, cy1 - ch, cx0 + cw, cy1), radius=int(34 * s))
+    if has_globe:
+        g = globe(info["lat"], info["lon"], gsize)
+        canvas.paste(g, (cx0 + pad, cy1 - pad - gsize - (ch - 2 * pad - gsize) // 2), g)
+
+    tx = cx0 + pad + gw
+    y = cy1 - pad - sum(lines_h) - (ch - 2 * pad - sum(lines_h)) // 2 + int(6 * t)
+
+    # Text goes on its own layer; without the card it gets a soft shadow underneath.
+    lx0, ly0 = int(tx - 40 * s), int(y - 40 * s)
+    layer = Image.new("RGBA", (int(tw + 80 * s), int(sum(lines_h) + 80 * s)), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    ox, oy = tx - lx0, y - ly0
+    ld.text((ox, oy), head, font=f_head, fill=(255, 255, 255))
+    if sub:
+        ld.text((ox + head_w + sub_gap, oy), sub, font=f_sub, fill=(222, 222, 222))
+    oy += lines_h[0]
+    if line2:
+        ld.text((ox, oy), line2, font=f_date, fill=(235, 235, 235))
+        oy += lines_h[1]
+    if album:
+        x = ox
+        for ch_ in album:
+            ld.text((x, oy + 4 * t), ch_, font=f_alb, fill=(210, 205, 198))
+            x += ld.textlength(ch_, font=f_alb) + track
+    _paste_with_shadow(canvas, layer, (lx0, ly0), s, shadow=not card)
+
+    if badge_w:
+        _corner_badge(canvas, info, right=x1 - margin - (pad if card else 0), bottom=y + sum(lines_h) - int(4 * t),
+                      s=s, t=t, card=card, has_gps=has_gps)
+
+
+def _paste_with_shadow(canvas: Image.Image, layer: Image.Image, pos: tuple[int, int], s: float, shadow: bool) -> None:
+    if shadow:
+        sh = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+        sh.putalpha(layer.getchannel("A").point(lambda a: a * 150 // 255))
+        sh = sh.filter(ImageFilter.GaussianBlur(10 * s))
+        canvas.paste(sh, (pos[0], pos[1] + int(3 * s)), sh)
+    canvas.paste(layer, pos, layer)
+
+
+def _corner_badge(canvas: Image.Image, info: dict, right: int, bottom: int, s: float, t: float,
+                  card: bool, has_gps: bool) -> None:
+    """Small globe with the country name centred beneath it, bottom-right."""
+    gsize = int(200 * s)
+    country = (info.get("country") or "").upper()
+    f_c = font("semibold", int(34 * t))
+    track = 5 * t
+    d = ImageDraw.Draw(canvas)
+    cw = d.textlength(country, font=f_c) + track * max(0, len(country) - 1) if country else 0
+    label_h = int(50 * t) if country else 0
+    w = int(max(gsize, cw))
+    h = (gsize + int(18 * s) if has_gps else 0) + label_h
+    pad = int(40 * s)
+    layer = Image.new("RGBA", (w + 2 * pad, h + 2 * pad), (0, 0, 0, 0))
+    cx = pad + w / 2
+    y = pad
+    if has_gps:
+        g = globe(info["lat"], info["lon"], gsize)
+        layer.paste(g, (int(cx - gsize / 2), y), g)
+        y += gsize + int(18 * s)
+    if country:
+        ld = ImageDraw.Draw(layer)
+        x = cx - cw / 2
+        for ch in country:
+            ld.text((x, y), ch, font=f_c, fill=(225, 220, 212))
+            x += ld.textlength(ch, font=f_c) + track
+    x0, y0 = right - w - pad, bottom - h - pad
+    if card:
+        frosted(canvas, (x0 + pad - int(30 * s), y0 + pad - int(30 * s), right + int(30 * s), bottom + int(30 * s)),
+                radius=int(28 * s))
+    _paste_with_shadow(canvas, layer, (int(x0), int(y0)), s, shadow=not card)

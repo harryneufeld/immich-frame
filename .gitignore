@@ -1,0 +1,15 @@
+# Secrets and local state
+.env
+data/
+tv-token.txt
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Draft renders contain private family photos
+design-drafts/
+*.jpg
+# Local design drafts (Windows-only scripts that render from your own photos)
+themes/

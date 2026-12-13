@@ -1,0 +1,8 @@
+services:
+  immich-frame:
+    build: .
+    container_name: immich-frame
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data   # keeps the TV pairing token and the list of uploaded pictures

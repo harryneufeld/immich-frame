@@ -1,0 +1,7 @@
+requests>=2.31
+Pillow>=10.1
+pillow-heif>=0.16
+# Samsung TV websocket API with Art Mode support.
+# If uploads fail on a 2024+ Frame, swap this line for the maintained fork:
+#   samsungtvws @ git+https://github.com/NickWaterton/samsung-tv-ws-api.git
+samsungtvws>=3.0
