@@ -326,7 +326,7 @@ def frosted(canvas: Image.Image, rect, radius: int, darken: float = 0.50) -> Non
     ImageDraw.Draw(canvas, "RGBA").rounded_rectangle((x0, y0, x1, y1), radius, outline=(255, 255, 255, 46), width=2)
 
 
-def liquid_glass(canvas: Image.Image, rect, radius: int, s: float = 1.0) -> float:
+def liquid_glass(canvas: Image.Image, rect, radius: int, s: float = 1.0, smoke: float = 0.0) -> float:
     """Liquid-glass shape: the photo behind it blurred, a little brighter and more saturated, bent towards the
     edges like a lens, with a bright rim top-left fading out bottom-right and a soft shadow underneath.
     Returns the glass's mean brightness (0-255), so the caller can pick the text colour."""
@@ -347,11 +347,15 @@ def liquid_glass(canvas: Image.Image, rect, radius: int, s: float = 1.0) -> floa
     qx, qy = np.abs(xx - cx) - (w / 2 - radius), np.abs(yy - cy) - (h / 2 - radius)
     d = -(np.sqrt(np.maximum(qx, 0) ** 2 + np.maximum(qy, 0) ** 2) + np.minimum(np.maximum(qx, qy), 0) - radius)
     k = np.clip(1 - d / bend, 0, 1) ** 2  # lens: near the rim, sample from further out
-    nx, ny = xx - cx, yy - cy
-    nl = np.sqrt(nx * nx + ny * ny) + 1e-6
+    # outward direction = towards the nearest edge (the distance field's gradient), so long bars don't smear
+    gy_, gx_ = np.gradient(-d)
+    nl = np.sqrt(gx_ * gx_ + gy_ * gy_) + 1e-6
+    nx, ny = gx_, gy_
     sx = np.clip(xx + m + nx / nl * k * bend, 0, a.shape[1] - 1).astype(int)
     sy = np.clip(yy + m + ny / nl * k * bend, 0, a.shape[0] - 1).astype(int)
     col = a[sy, sx] * 0.86 + 255 * 0.14
+    if smoke:  # darker, smoked glass keeps white text readable on bright photos
+        col = col * (1 - smoke) + np.array([22, 26, 34], np.float32) * smoke
     v = yy / max(h - 1, 1)
     col = col * (1 - 0.10 * v[..., None]) + 255 * (0.08 * (1 - v) ** 3)[..., None]
     aa = np.clip(d + 0.5, 0, 1)
@@ -390,9 +394,11 @@ def fade(canvas: Image.Image, box: tuple[int, int, int, int], height: int, stren
 
 
 def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], scale: float = 1.0,
-               text_scale: float = 0.8, card: bool = True, globe_pos: str = "top",
+               text_scale: float = 0.8, card: bool | str = "liquid", globe_pos: str = "top",
                qr_url: str = "", qr_size: int = 0, badge_style: str = "capsule") -> None:
-    """Caption in the bottom-left of `box`. card=False: no frosted card, a soft fade and text shadow instead.
+    """Caption in the bottom-left of `box`.
+    card: "liquid" = caption on a smoked liquid-glass panel and the QR code on a glass tile;
+    True/"frosted" = frosted card; False/"off" = no card, a soft fade and text shadow instead.
     globe_pos: "top" = small globe with the country name beneath it in the top-right corner;
     "corner" = the same in the bottom-right corner; "text" = globe left of the text.
     qr_url/qr_size: QR code in the bottom-right corner, level with the bottom of the text.
@@ -401,7 +407,9 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     x0, by0, x1, y1 = box
     t = scale * text_scale          # text sizes
     s = scale * (1 + text_scale) / 2  # globe, padding: shrink half as much as the text
-    if not card:
+    liquid = card == "liquid"
+    card = bool(card) and card != "off" and not liquid   # card from here on = frosted card
+    if not card and not liquid:
         fade(canvas, box, int(900 * scale), 200)
     d = ImageDraw.Draw(canvas)
     f_head, f_sub = font("semibold", int(74 * t)), font("light", int(74 * t))
@@ -416,6 +424,8 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     badge_w = int(300 * s) if corner and badge else 0  # bottom badge takes room from the text line
     qr_px = int(qr_size * s) if qr_url and qr_size else 0
     qr_gap = int(50 * s) if qr_px else 0
+    qr_inset = int(18 * s) if liquid and qr_px else 0  # glass tile around the QR code
+    qr_gap += 2 * qr_inset
     max_tw = (x1 - x0) - 2 * margin - 2 * pad - gw - badge_w - qr_px - qr_gap
 
     head, sub = info.get("head", ""), info.get("sub", "")
@@ -434,8 +444,13 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     ch = max(gsize if has_globe else 0, sum(lines_h)) + 2 * pad
     cw = pad + gw + tw + pad
     cx0, cy1 = x0 + margin, y1 - margin
+    ink = ((255, 255, 255), (222, 222, 222), (235, 235, 235), (210, 205, 198))
     if card:
         frosted(canvas, (cx0, cy1 - ch, cx0 + cw, cy1), radius=int(34 * s))
+    elif liquid:
+        bright = liquid_glass(canvas, (cx0, cy1 - ch, cx0 + cw, cy1), int(44 * s), s, smoke=0.22)
+        if bright > 165:  # very bright glass: dark text instead
+            ink = ((30, 33, 38), (70, 74, 80), (50, 54, 60), (90, 94, 100))
     if has_globe:
         g = globe(info["lat"], info["lon"], gsize)
         canvas.paste(g, (cx0 + pad, cy1 - pad - gsize - (ch - 2 * pad - gsize) // 2), g)
@@ -448,22 +463,26 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     layer = Image.new("RGBA", (int(tw + 80 * s), int(sum(lines_h) + 80 * s)), (0, 0, 0, 0))
     ld = ImageDraw.Draw(layer)
     ox, oy = tx - lx0, y - ly0
-    ld.text((ox, oy), head, font=f_head, fill=(255, 255, 255))
+    ld.text((ox, oy), head, font=f_head, fill=ink[0])
     if sub:
-        ld.text((ox + head_w + sub_gap, oy), sub, font=f_sub, fill=(222, 222, 222))
+        ld.text((ox + head_w + sub_gap, oy), sub, font=f_sub, fill=ink[1])
     oy += lines_h[0]
     if line2:
-        ld.text((ox, oy), line2, font=f_date, fill=(235, 235, 235))
+        ld.text((ox, oy), line2, font=f_date, fill=ink[2])
         oy += lines_h[1]
     if album:
         x = ox
         for ch_ in album:
-            ld.text((x, oy + 4 * t), ch_, font=f_alb, fill=(210, 205, 198))
+            ld.text((x, oy + 4 * t), ch_, font=f_alb, fill=ink[3])
             x += ld.textlength(ch_, font=f_alb) + track
-    _paste_with_shadow(canvas, layer, (lx0, ly0), s, shadow=not card)
+    _paste_with_shadow(canvas, layer, (lx0, ly0), s, shadow=not card and not liquid)
 
     text_bottom = y + sum(lines_h) - int(4 * t)
-    if qr_px:
+    if qr_px and liquid:
+        tile = qr_px + 2 * qr_inset
+        liquid_glass(canvas, (x1 - margin - tile, cy1 - tile, x1 - margin, cy1), int(30 * s), s)
+        stamp_qr(canvas, qr_url, x1 - margin - qr_inset, cy1 - qr_inset, qr_px)
+    elif qr_px:
         stamp_qr(canvas, qr_url, x1 - margin, text_bottom, qr_px)
     if badge and globe_pos == "top" and badge_style == "capsule":
         _capsule_badge(canvas, info, right=x1 - margin, top=by0 + margin, s=s, t=t, has_gps=has_gps)

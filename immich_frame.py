@@ -95,7 +95,10 @@ class Config:
     globe: str = os.getenv("GLOBE", "always").lower()  # always | abroad | off
     globe_style: str = os.getenv("GLOBE_STYLE", "pastel").lower()  # pastel | realistic | dots
     globe_badge: str = os.getenv("GLOBE_BADGE", "capsule").lower()  # capsule | stack (GLOBE_POSITION=top)
-    card: bool = _env_bool("CARD", True)
+    # Glass theme background: liquid (glass panel + QR glass tile) | on (frosted card) | off (fade only)
+    card: str = {"on": "frosted", "true": "frosted", "yes": "frosted", "1": "frosted", "frosted": "frosted",
+                 "off": "off", "false": "off", "no": "off", "0": "off"}.get(
+        os.getenv("CARD", "liquid").strip().lower(), os.getenv("CARD", "liquid").strip().lower())
     globe_position: str = os.getenv("GLOBE_POSITION", "top").lower()  # top | corner | text (glass theme)
     text_scale: float = float(os.getenv("TEXT_SCALE", "0.68"))  # glass theme: text size (1.0 = first version)
     home_country: str = os.getenv("HOME_COUNTRY", "Germany")  # country name as Immich gives it (English)
@@ -133,6 +136,8 @@ class Config:
             sys.exit("THEME must be one of: glass, classic, " + ", ".join(frame_layouts.LAYOUTS))
         if self.globe_position not in ("top", "corner", "text"):
             sys.exit("GLOBE_POSITION must be top, corner or text")
+        if self.card not in ("liquid", "frosted", "off"):
+            sys.exit("CARD must be liquid, on or off")
         if self.globe_style not in ("pastel", "realistic", "dots"):
             sys.exit("GLOBE_STYLE must be pastel, realistic or dots")
         if self.globe_badge not in ("capsule", "stack"):
@@ -784,7 +789,7 @@ def main() -> None:
         log.info("QR code on: %s link (%s), %d px", cfg.qr_link,
                  photo_url({"id": "<id>"}, cfg), cfg.qr_size)
     if cfg.show_caption and cfg.theme == "glass":
-        log.info("Caption theme: glass, card %s, text %g, globe %s (%s), font %s", "on" if cfg.card else "off",
+        log.info("Caption theme: glass, card %s, text %g, globe %s (%s), font %s", cfg.card,
                  cfg.text_scale, cfg.globe, cfg.globe_position, frame_theme.font_name())
     elif cfg.theme in frame_layouts.LAYOUTS:
         log.info("Theme: %s, fonts %s / %s / %s", cfg.theme, frame_theme.font_name(),

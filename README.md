@@ -62,7 +62,7 @@ If someone is watching normal TV, it waits and doesn't change anything.
 | `GLOBE_STYLE` | `pastel` | `pastel`: a flat, illustrated globe in soft sea blue and sand with a red map pin. `realistic`: a shaded Earth with green and desert land and ice caps. `dots`: the original white dotted globe. |
 | `GLOBE_BADGE` | `capsule` | With `GLOBE_POSITION=top`: `capsule` puts the country and the globe side by side in a liquid-glass capsule (the photo behind it shows through, blurred). `stack` puts the globe above the country name, without a background. |
 | `GLOBE_POSITION` | `top` | Glass theme: `top` puts a small globe with the country name beneath it in the top-right corner of each photo (the caption then shows just the town). `corner` puts it in the bottom-right corner instead, next to the caption. `text` puts the globe left of the caption. |
-| `CARD` | `on` | Glass theme: frosted card behind the caption. `off` keeps just a soft dark fade and a text shadow. |
+| `CARD` | `liquid` | Glass theme background. `liquid`: the caption sits on a smoked liquid-glass panel (the photo behind it shows through, blurred and slightly bent at the edges) and the QR code on a small glass tile, matching the country capsule. `on`: a flat frosted card. `off`: just a soft dark fade and a text shadow. |
 | `TEXT_SCALE` | `0.68` | Glass theme: size of the caption text (the globe shrinks half as much). |
 | `QR_CODE` | `off` | `on` adds a small QR code to every photo. Scan it with your phone to open that photo in the Immich app, for example to share or download it. Each photo of a portrait pair gets its own code. |
 | `QR_SIZE` | `170` | Size of the QR code in pixels on the 4K picture. On a 55" Frame, 170 px is about 5 cm, which a phone reads from 1 to 2 metres. |
