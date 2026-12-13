@@ -6,7 +6,7 @@ It's a small, set-and-forget service: one Docker container, one `.env` file, no 
 
 1. Picks a random photo from Immich. You can limit it to albums (weighted by size, so every photo gets a fair chance), people or favourites.
 2. Turns it into a 4K picture in one of seven themes:
-   - `glass` (default): the photo fills the screen; date, place and album sit in the corner, with a globe
+   - `glass` (default): the photo fills the screen; date, place and album sit at the bottom, a small globe in the top corner
    - `classic`: plain caption lines on a soft fade
    - `gallery`, `editorial`, `cinema`, `polaroid`, `colormat`: the photo is framed by a layout, such as a museum mat, a magazine page or prints on paper
 
@@ -60,7 +60,7 @@ If someone is watching normal TV, it waits and doesn't change anything.
 | `THEME` | `glass` | `glass`: small globe, the date (and "years ago") as title, then the place, then the album. `classic`: plain lines on a soft fade (shows all `CAPTION_FIELDS`, including `people` and `description`). The full-picture themes lay out photo and caption together: `gallery` (white mat, museum label), `editorial` (photo beside a panel in the photo's colour, big date, small globe), `cinema` (whole photo on a blurred copy of itself), `polaroid` (prints on paper, handwritten caption), `colormat` (mat tinted in the photo's colour). They use `CAPTION_FIELDS` date, location and album; `CARD`, `TEXT_SCALE` and `GLOBE_POSITION` only apply to glass. |
 | `GLOBE` | `always` | Glass theme: `always`, `abroad` (only for photos outside `HOME_COUNTRY`) or `off`. Needs GPS data in the photo. |
 | `GLOBE_STYLE` | `realistic` | `realistic`: a coloured globe with blue oceans, green and desert land, ice caps and soft daylight. `dots`: the original white dotted globe. |
-| `GLOBE_POSITION` | `corner` | Glass theme: `corner` puts a small globe with the country name beneath it in the bottom-right corner (the caption then shows just the town); `text` puts the globe left of the caption. |
+| `GLOBE_POSITION` | `top` | Glass theme: `top` puts a small globe with the country name beneath it in the top-right corner of each photo (the caption then shows just the town). `corner` puts it in the bottom-right corner instead, next to the caption. `text` puts the globe left of the caption. |
 | `CARD` | `on` | Glass theme: frosted card behind the caption. `off` keeps just a soft dark fade and a text shadow. |
 | `TEXT_SCALE` | `0.68` | Glass theme: size of the caption text (the globe shrinks half as much). |
 | `QR_CODE` | `off` | `on` adds a small QR code to every photo. Scan it with your phone to open that photo in the Immich app, for example to share or download it. Each photo of a portrait pair gets its own code. |

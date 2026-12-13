@@ -301,12 +301,13 @@ def fade(canvas: Image.Image, box: tuple[int, int, int, int], height: int, stren
 
 
 def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], scale: float = 1.0,
-               text_scale: float = 0.8, card: bool = True, globe_pos: str = "corner",
+               text_scale: float = 0.8, card: bool = True, globe_pos: str = "top",
                qr_url: str = "", qr_size: int = 0) -> None:
     """Caption in the bottom-left of `box`. card=False: no frosted card, a soft fade and text shadow instead.
-    globe_pos: "corner" = small globe with the country name in the bottom-right corner; "text" = globe left of the text.
-    qr_url/qr_size: QR code in the bottom-right corner (the corner globe moves to its left)."""
-    x0, _, x1, y1 = box
+    globe_pos: "top" = small globe with the country name beneath it in the top-right corner;
+    "corner" = the same in the bottom-right corner; "text" = globe left of the text.
+    qr_url/qr_size: QR code in the bottom-right corner, level with the bottom of the text."""
+    x0, by0, x1, y1 = box
     t = scale * text_scale          # text sizes
     s = scale * (1 + text_scale) / 2  # globe, padding: shrink half as much as the text
     if not card:
@@ -317,10 +318,11 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     track = 5 * t
     gsize, pad, gap, margin = int(230 * s), int(54 * s), int(56 * s), int(120 * s)
     has_gps = info.get("lat") is not None and info.get("lon") is not None
+    badge = globe_pos in ("top", "corner") and (has_gps or info.get("country"))
     corner = globe_pos == "corner"
-    has_globe = has_gps and not corner
+    has_globe = has_gps and globe_pos == "text"
     gw = gsize + gap if has_globe else 0
-    badge_w = int(300 * s) if corner and (has_gps or info.get("country")) else 0
+    badge_w = int(300 * s) if corner and badge else 0  # bottom badge takes room from the text line
     qr_px = int(qr_size * s) if qr_url and qr_size else 0
     qr_gap = int(50 * s) if qr_px else 0
     max_tw = (x1 - x0) - 2 * margin - 2 * pad - gw - badge_w - qr_px - qr_gap
@@ -370,14 +372,13 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     _paste_with_shadow(canvas, layer, (lx0, ly0), s, shadow=not card)
 
     text_bottom = y + sum(lines_h) - int(4 * t)
-    globe_cy = None
-    if badge_w:
-        globe_cy = _corner_badge(canvas, info, right=x1 - margin - (pad if card else 0) - qr_px - qr_gap,
-                                 bottom=text_bottom, s=s, t=t, card=card, has_gps=has_gps)
     if qr_px:
-        # Centred on the globe's height when there is one, else level with the bottom of the text.
-        qr_bottom = globe_cy + qr_px / 2 if globe_cy is not None else text_bottom
-        stamp_qr(canvas, qr_url, x1 - margin, qr_bottom, qr_px)
+        stamp_qr(canvas, qr_url, x1 - margin, text_bottom, qr_px)
+    if badge and globe_pos == "top":
+        _corner_badge(canvas, info, right=x1 - margin, top=by0 + margin, s=s, t=t, card=card, has_gps=has_gps)
+    elif badge_w:
+        _corner_badge(canvas, info, right=x1 - margin - (pad if card else 0) - qr_px - qr_gap,
+                      bottom=text_bottom, s=s, t=t, card=card, has_gps=has_gps)
 
 
 def _paste_with_shadow(canvas: Image.Image, layer: Image.Image, pos: tuple[int, int], s: float, shadow: bool) -> None:
@@ -389,9 +390,9 @@ def _paste_with_shadow(canvas: Image.Image, layer: Image.Image, pos: tuple[int, 
     canvas.paste(layer, pos, layer)
 
 
-def _corner_badge(canvas: Image.Image, info: dict, right: int, bottom: int, s: float, t: float,
-                  card: bool, has_gps: bool) -> float | None:
-    """Small globe with the country name centred beneath it, bottom-right. Returns the globe's centre y."""
+def _corner_badge(canvas: Image.Image, info: dict, right: int, s: float, t: float, card: bool, has_gps: bool,
+                  bottom: int | None = None, top: int | None = None) -> None:
+    """Small globe with the country name centred beneath it, placed by its top or its bottom edge."""
     gsize = int(200 * s)
     country = (info.get("country") or "").upper()
     f_c = font("semibold", int(34 * t))
@@ -415,9 +416,20 @@ def _corner_badge(canvas: Image.Image, info: dict, right: int, bottom: int, s: f
         for ch in country:
             ld.text((x, y), ch, font=f_c, fill=(225, 220, 212))
             x += ld.textlength(ch, font=f_c) + track
+    if bottom is None:
+        bottom = (top or 0) + h
     x0, y0 = right - w - pad, bottom - h - pad
     if card:
         frosted(canvas, (x0 + pad - int(30 * s), y0 + pad - int(30 * s), right + int(30 * s), bottom + int(30 * s)),
                 radius=int(28 * s))
+    else:
+        # Soft dark glow behind globe and label, so the country stays readable on a bright sky.
+        rx, ry = w * 0.62 + 40 * s, h * 0.55 + 30 * s   # ellipse radii around globe + label
+        blur = min(rx, ry) * 0.45
+        m = int(blur * 3)                                  # room for the blur to fade out fully
+        glow = Image.new("L", (int(2 * rx) + 2 * m, int(2 * ry) + 2 * m), 0)
+        ImageDraw.Draw(glow).ellipse((m, m, m + 2 * rx, m + 2 * ry), fill=125)
+        glow = glow.filter(ImageFilter.GaussianBlur(blur))
+        mx, my = x0 + pad + w / 2, y0 + pad + h * 0.55
+        canvas.paste((0, 0, 0), (int(mx - rx - m), int(my - ry - m)), glow)
     _paste_with_shadow(canvas, layer, (int(x0), int(y0)), s, shadow=not card)
-    return int(y0) + pad + gsize / 2 if has_gps else None

@@ -95,7 +95,7 @@ class Config:
     globe: str = os.getenv("GLOBE", "always").lower()  # always | abroad | off
     globe_style: str = os.getenv("GLOBE_STYLE", "realistic").lower()  # realistic | dots
     card: bool = _env_bool("CARD", True)
-    globe_position: str = os.getenv("GLOBE_POSITION", "corner").lower()  # corner | text  # glass theme: frosted card behind the caption
+    globe_position: str = os.getenv("GLOBE_POSITION", "top").lower()  # top | corner | text (glass theme)
     text_scale: float = float(os.getenv("TEXT_SCALE", "0.68"))  # glass theme: text size (1.0 = first version)
     home_country: str = os.getenv("HOME_COUNTRY", "Germany")  # country name as Immich gives it (English)
     # Small QR code on each photo that opens it in Immich. The link uses IMMICH_PUBLIC_URL
@@ -130,8 +130,8 @@ class Config:
             sys.exit("ALBUM_WEIGHTING must be photos or equal")
         if self.theme not in ("glass", "classic") + frame_layouts.LAYOUTS:
             sys.exit("THEME must be one of: glass, classic, " + ", ".join(frame_layouts.LAYOUTS))
-        if self.globe_position not in ("corner", "text"):
-            sys.exit("GLOBE_POSITION must be corner or text")
+        if self.globe_position not in ("top", "corner", "text"):
+            sys.exit("GLOBE_POSITION must be top, corner or text")
         if self.globe_style not in ("realistic", "dots"):
             sys.exit("GLOBE_STYLE must be realistic or dots")
         if self.qr_link not in ("app", "web", "scheme"):
@@ -382,8 +382,8 @@ def caption_info(asset: dict, immich: Immich, cfg: Config) -> dict:
     ago = _years_ago(ymd, cfg.caption_lang) if ymd else ""
 
     # Title: the date, with "5 years ago" in light weight next to it. Below it the place.
-    # With the corner globe the country sits under the globe, so the text line shows just the town.
-    corner = cfg.globe_position == "corner" and cfg.globe != "off"
+    # With the globe badge (top or corner) the country sits under the globe, so the text line shows just the town.
+    corner = cfg.globe_position in ("top", "corner") and cfg.globe != "off"
     place = ""
     if "location" in fields:
         if corner and country:
