@@ -81,7 +81,128 @@ def _land() -> list[tuple[float, float]]:
     return pts
 
 
+GLOBE_STYLE = "realistic"  # realistic | dots; immich_frame sets it from GLOBE_STYLE
+
+
+@lru_cache(maxsize=1)
+def _land_maps():
+    """Land mask (180x360, row 0 = 89.5N) plus two blurred copies: near-coast and continental interior."""
+    import numpy as np
+    rows = [l.strip() for l in LAND_FILE.read_text().splitlines() if l.strip() and not l.startswith("#")]
+    mask = np.array([[c == "1" for c in row] for row in rows], dtype=np.float32)
+    img = Image.fromarray((mask * 255).astype("uint8"), "L")
+    coast = np.asarray(img.filter(ImageFilter.GaussianBlur(2)), dtype=np.float32) / 255
+    inland = np.asarray(img.filter(ImageFilter.GaussianBlur(7)), dtype=np.float32) / 255
+    return mask, coast, inland
+
+
+def _sample(grid, la, lo):
+    """Bilinear sample of a 1-degree grid at latitude/longitude arrays (degrees)."""
+    import numpy as np
+    fi = np.clip(89.5 - la, 0, 179)
+    fj = (lo + 179.5) % 360
+    i0, j0 = np.floor(fi).astype(int), np.floor(fj).astype(int)
+    i1, j1 = np.minimum(i0 + 1, 179), (j0 + 1) % 360
+    di, dj = fi - i0, fj - j0
+    return ((grid[i0, j0] * (1 - dj) + grid[i0, j1] * dj) * (1 - di)
+            + (grid[i1, j0] * (1 - dj) + grid[i1, j1] * dj) * di)
+
+
+def _globe_realistic(lat: float, lon: float, size: int) -> Image.Image:
+    """Coloured globe: ocean, land tinted by climate zone, soft daylight and a thin atmosphere. RGBA."""
+    import numpy as np
+    ss = 3
+    S = size * ss
+    R = S / 2 / 1.08  # leave room for the atmosphere
+    c = S / 2
+    lat0 = math.radians(max(-40, min(50, lat)) * 0.85)
+    lon0 = math.radians(lon)
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+    x, y = (xx + 0.5 - c) / R, -(yy + 0.5 - c) / R  # y up
+    r2 = x * x + y * y
+    inside = r2 <= 1
+    z = np.sqrt(np.clip(1 - r2, 0, 1))
+    # Inverse orthographic projection
+    rho = np.sqrt(r2) + 1e-9
+    cc = np.arcsin(np.clip(rho, 0, 1))
+    sin_c, cos_c = np.sin(cc), np.cos(cc)
+    la = np.degrees(np.arcsin(np.clip(cos_c * math.sin(lat0) + y * sin_c * math.cos(lat0) / rho, -1, 1)))
+    lo = np.degrees(lon0 + np.arctan2(x * sin_c, rho * cos_c * math.cos(lat0) - y * sin_c * math.sin(lat0)))
+    lo = (lo + 180) % 360 - 180
+
+    mask, coast, inland = _land_maps()
+    m = _sample(mask, la, lo)
+    land = np.clip((m - 0.35) / 0.3, 0, 1)[..., None]
+    near = _sample(coast, la, lo)[..., None]
+    cont = _sample(inland, la, lo)
+    alat = np.abs(la)
+
+    # Land: green, drier and browner deep inside continents in the subtropics and Central Asia,
+    # deep green in the tropics, ice near the poles. All factors are smooth, so there are no stripes.
+    def smooth(v, lo_, hi_):
+        t_ = np.clip((v - lo_) / (hi_ - lo_), 0, 1)
+        return t_ * t_ * (3 - 2 * t_)
+    green = np.array([66, 110, 52], np.float32)
+    jungle = np.array([38, 92, 44], np.float32)
+    dry = np.array([184, 160, 110], np.float32)
+    ice = np.array([232, 236, 240], np.float32)
+    tropic = (1 - smooth(alat, 6, 16))[..., None]
+    base = green * (1 - tropic) + jungle * tropic
+    subtropics = np.exp(-((alat - 25) / 10) ** 2)
+    asia = np.exp(-((la - 44) / 7) ** 2) * np.exp(-((lo - 85) / 28) ** 2)
+    dryness = (np.maximum(subtropics, asia) * smooth(cont, 0.55, 0.9))[..., None]
+    base = base * (1 - dryness) + dry * dryness
+    polar = smooth(alat, 64, 76)[..., None]
+    base = base * (1 - polar) + ice * polar
+
+    ocean = np.array([16, 50, 98], np.float32) * (1 - near * 0.6) + np.array([38, 104, 150], np.float32) * near * 0.6
+    col = ocean * (1 - land) + base * land
+
+    # Daylight from the upper left, a little specular shine on the water
+    L = np.array([-0.5, 0.55, 0.67]); L = L / np.linalg.norm(L)
+    diff = np.clip(x * L[0] + y * L[1] + z * L[2], 0, 1)
+    light = (0.40 + 0.75 * diff)[..., None]
+    spec = (np.clip(diff, 0, 1) ** 40 * 0.45 * (1 - land[..., 0]))[..., None]
+    col = col * light + 255 * spec
+    # Darken towards the edge a touch (limb), then a blue rim of air
+    col = col * (0.82 + 0.18 * z[..., None])
+    rim = np.clip((np.sqrt(r2) - 0.86) / 0.14, 0, 1)[..., None] * inside[..., None]
+    col = col * (1 - rim * 0.35) + np.array([120, 175, 235], np.float32) * rim * 0.35
+
+    rgba = np.zeros((S, S, 4), np.float32)
+    rgba[..., :3] = col
+    rgba[..., 3] = inside * 255
+    # Atmosphere glow just outside the disc
+    out = np.sqrt(r2)
+    glow = np.clip(1 - (out - 1) / 0.08, 0, 1) ** 2 * (out > 1)
+    rgba[..., :3] = np.where(inside[..., None], rgba[..., :3], np.array([120, 175, 235], np.float32))
+    rgba[..., 3] = np.where(inside, 255, glow * 110)
+    img = Image.fromarray(np.clip(rgba, 0, 255).astype("uint8"), "RGBA")
+
+    # Amber pin, like the dotted globe
+    d = ImageDraw.Draw(img)
+    p, q = math.radians(lat), math.radians(lon) - lon0
+    px = c + R * math.cos(p) * math.sin(q)
+    py = c - R * (math.cos(lat0) * math.sin(p) - math.sin(lat0) * math.cos(p) * math.cos(q))
+    # Bright pin that reads on blue and green: soft light halo, white ring, amber centre
+    rr = R * 0.17
+    d.ellipse((px - rr, py - rr, px + rr, py + rr), fill=(255, 236, 200, 90))
+    rr = R * 0.085
+    d.ellipse((px - rr, py - rr, px + rr, py + rr), fill=ACCENT + (255,), outline=(255, 255, 255, 255), width=3 * ss)
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
 def globe(lat: float, lon: float, size: int) -> Image.Image:
+    """Globe turned towards (lat, lon) with an amber pin. RGBA. GLOBE_STYLE picks realistic or dots."""
+    if GLOBE_STYLE == "realistic":
+        try:
+            return _globe_realistic(lat, lon, size)
+        except ImportError:
+            pass  # numpy missing: fall back to the dotted globe
+    return _globe_dots(lat, lon, size)
+
+
+def _globe_dots(lat: float, lon: float, size: int) -> Image.Image:
     """Dotted globe turned towards (lat, lon) with an amber pin. RGBA."""
     ss = 3
     S = size * ss
@@ -249,11 +370,14 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     _paste_with_shadow(canvas, layer, (lx0, ly0), s, shadow=not card)
 
     text_bottom = y + sum(lines_h) - int(4 * t)
-    if qr_px:
-        stamp_qr(canvas, qr_url, x1 - margin, text_bottom, qr_px)
+    globe_cy = None
     if badge_w:
-        _corner_badge(canvas, info, right=x1 - margin - (pad if card else 0) - qr_px - qr_gap, bottom=text_bottom,
-                      s=s, t=t, card=card, has_gps=has_gps)
+        globe_cy = _corner_badge(canvas, info, right=x1 - margin - (pad if card else 0) - qr_px - qr_gap,
+                                 bottom=text_bottom, s=s, t=t, card=card, has_gps=has_gps)
+    if qr_px:
+        # Centred on the globe's height when there is one, else level with the bottom of the text.
+        qr_bottom = globe_cy + qr_px / 2 if globe_cy is not None else text_bottom
+        stamp_qr(canvas, qr_url, x1 - margin, qr_bottom, qr_px)
 
 
 def _paste_with_shadow(canvas: Image.Image, layer: Image.Image, pos: tuple[int, int], s: float, shadow: bool) -> None:
@@ -266,8 +390,8 @@ def _paste_with_shadow(canvas: Image.Image, layer: Image.Image, pos: tuple[int, 
 
 
 def _corner_badge(canvas: Image.Image, info: dict, right: int, bottom: int, s: float, t: float,
-                  card: bool, has_gps: bool) -> None:
-    """Small globe with the country name centred beneath it, bottom-right."""
+                  card: bool, has_gps: bool) -> float | None:
+    """Small globe with the country name centred beneath it, bottom-right. Returns the globe's centre y."""
     gsize = int(200 * s)
     country = (info.get("country") or "").upper()
     f_c = font("semibold", int(34 * t))
@@ -296,3 +420,4 @@ def _corner_badge(canvas: Image.Image, info: dict, right: int, bottom: int, s: f
         frosted(canvas, (x0 + pad - int(30 * s), y0 + pad - int(30 * s), right + int(30 * s), bottom + int(30 * s)),
                 radius=int(28 * s))
     _paste_with_shadow(canvas, layer, (int(x0), int(y0)), s, shadow=not card)
+    return int(y0) + pad + gsize / 2 if has_gps else None
