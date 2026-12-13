@@ -1,14 +1,16 @@
 # immich-frame
 
-Random photos from your **Immich** library on **Samsung The Frame** in Art Mode, like Chromecast's Ambient Mode does with Google Photos.
+Your **Immich** photos on **Samsung The Frame**, with a caption that tells the story: **when** it was taken ("14 July 2023 · 3 years ago"), **where** (town, country and a small globe pointing at the spot) and **which album** it belongs to. Like Chromecast's Ambient Mode does with Google Photos.
 
-Every few minutes it:
+It's a small, set-and-forget service: one Docker container, one `.env` file, no web UI, no database. Each round it:
 
-1. Picks a random photo from Immich. You can limit it to albums, people or favourites.
-2. Turns it into a 4K picture:
-   - landscape photos fill the screen
-   - two portrait photos go side by side, like Chromecast
-   - captions show the **date**, **place** (city, region, country) and **album**
+1. Picks a random photo from Immich. You can limit it to albums (weighted by size, so every photo gets a fair chance), people or favourites.
+2. Turns it into a 4K picture in one of seven themes:
+   - `glass` (default): the photo fills the screen; date, place and album sit in the corner, with a globe
+   - `classic`: plain caption lines on a soft fade
+   - `gallery`, `editorial`, `cinema`, `polaroid`, `colormat`: the photo is framed by a layout, such as a museum mat, a magazine page or prints on paper
+
+   Two portrait photos go side by side, each with its own caption.
 3. Uploads it to the Frame's *My Photos* and shows it.
 4. Deletes the pictures it uploaded earlier, so the TV's storage doesn't fill up.
 
