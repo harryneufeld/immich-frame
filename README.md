@@ -62,9 +62,10 @@ If someone is watching normal TV, it waits and doesn't change anything.
 | `GLOBE_POSITION` | `corner` | Glass theme: `corner` puts a small globe with the country name beneath it in the bottom-right corner (the caption then shows just the town); `text` puts the globe left of the caption. |
 | `CARD` | `on` | Glass theme: frosted card behind the caption. `off` keeps just a soft dark fade and a text shadow. |
 | `TEXT_SCALE` | `0.68` | Glass theme: size of the caption text (the globe shrinks half as much). |
-| `QR_CODE` | `off` | `on` adds a small QR code to every photo. Scan it with your phone to open that photo in Immich, for example to share or download it. Each photo of a portrait pair gets its own code. |
+| `QR_CODE` | `off` | `on` adds a small QR code to every photo. Scan it with your phone to open that photo in the Immich app, for example to share or download it. Each photo of a portrait pair gets its own code. |
 | `QR_SIZE` | `170` | Size of the QR code in pixels on the 4K picture. On a 55" Frame, 170 px is about 5 cm, which a phone reads from 1 to 2 metres. |
-| `IMMICH_PUBLIC_URL` | (`IMMICH_URL`) | Address used in the QR link, if your phone reaches Immich at a different address than the service does, for example `https://photos.example.com` instead of `http://192.168.1.10:2283`. |
+| `QR_LINK` | `app` | Where the QR code leads. `app`: `https://my.immich.app/photos/<id>`, which opens the photo in the Immich app on Android and iOS (the phone must be signed in to your server in the app). `web`: your own server in the browser, `<IMMICH_PUBLIC_URL>/photos/<id>`. `scheme`: `immich://asset?id=<id>`, the app's own link type; some camera apps won't open it. |
+| `IMMICH_PUBLIC_URL` | (`IMMICH_URL`) | With `QR_LINK=web`: address used in the QR link, if your phone reaches Immich at a different address than the service does, for example `https://photos.example.com` instead of `http://192.168.1.10:2283`. |
 | `HOME_COUNTRY` | `Germany` | Country name as Immich gives it. At home the caption shows just the town; abroad it adds the country, for example "Costa Calma, Spain". |
 
 The place comes from the photo's GPS data, which Immich turns into city, region and country. Photos without GPS data simply have no place line.

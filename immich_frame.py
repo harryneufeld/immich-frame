@@ -101,6 +101,10 @@ class Config:
     # (the address your phone reaches Immich at), falling back to IMMICH_URL.
     qr_code: bool = _env_bool("QR_CODE", False)
     qr_size: int = int(os.getenv("QR_SIZE", "170"))  # px on the 4K canvas
+    # app    = https://my.immich.app/photos/<id>: opens the photo in the Immich app (universal/app link)
+    # web    = <IMMICH_PUBLIC_URL>/photos/<id>: your own server in the browser
+    # scheme = immich://asset?id=<id>: the app's own scheme (some camera apps won't open it)
+    qr_link: str = os.getenv("QR_LINK", "app").lower()
     immich_public_url: str = os.getenv("IMMICH_PUBLIC_URL", "").rstrip("/")
 
     data_dir: Path = Path(os.getenv("DATA_DIR", "./data"))
@@ -127,6 +131,8 @@ class Config:
             sys.exit("THEME must be one of: glass, classic, " + ", ".join(frame_layouts.LAYOUTS))
         if self.globe_position not in ("corner", "text"):
             sys.exit("GLOBE_POSITION must be corner or text")
+        if self.qr_link not in ("app", "web", "scheme"):
+            sys.exit("QR_LINK must be app, web or scheme")
         if self.globe not in ("always", "abroad", "off"):
             sys.exit("GLOBE must be always, abroad or off")
         if self.landscape_mode not in ("crop", "blur"):
@@ -348,9 +354,13 @@ def _years_ago(ymd: tuple[int, int, int], lang: str) -> str:
 
 
 def photo_url(asset: dict, cfg: Config) -> str:
-    """Link that opens the photo in Immich (web, or the app if it handles the address)."""
+    """Link that opens the photo: in the Immich app (QR_LINK=app/scheme) or on your server (web)."""
     if not cfg.qr_code:
         return ""
+    if cfg.qr_link == "app":
+        return f"https://my.immich.app/photos/{asset['id']}"
+    if cfg.qr_link == "scheme":
+        return f"immich://asset?id={asset['id']}"
     base = cfg.immich_public_url or cfg.immich_url.rstrip("/")
     return f"{base}/photos/{asset['id']}"
 
@@ -743,7 +753,8 @@ def main() -> None:
 
     log.info("Showing random Immich photos on %s every %g min", cfg.tv_host, cfg.interval_minutes)
     if cfg.qr_code:
-        log.info("QR code on: links to %s/photos/<id>, %d px", cfg.immich_public_url or cfg.immich_url, cfg.qr_size)
+        log.info("QR code on: %s link (%s), %d px", cfg.qr_link,
+                 photo_url({"id": "<id>"}, cfg), cfg.qr_size)
     if cfg.show_caption and cfg.theme == "glass":
         log.info("Caption theme: glass, card %s, text %g, globe %s (%s), font %s", "on" if cfg.card else "off",
                  cfg.text_scale, cfg.globe, cfg.globe_position, frame_theme.font_name())
