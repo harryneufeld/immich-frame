@@ -93,7 +93,8 @@ class Config:
     # gallery | editorial | cinema | polaroid | colormat = full-picture layouts (see frame_layouts.py)
     theme: str = os.getenv("THEME", "glass").lower()
     globe: str = os.getenv("GLOBE", "always").lower()  # always | abroad | off
-    globe_style: str = os.getenv("GLOBE_STYLE", "realistic").lower()  # realistic | dots
+    globe_style: str = os.getenv("GLOBE_STYLE", "pastel").lower()  # pastel | realistic | dots
+    globe_badge: str = os.getenv("GLOBE_BADGE", "capsule").lower()  # capsule | stack (GLOBE_POSITION=top)
     card: bool = _env_bool("CARD", True)
     globe_position: str = os.getenv("GLOBE_POSITION", "top").lower()  # top | corner | text (glass theme)
     text_scale: float = float(os.getenv("TEXT_SCALE", "0.68"))  # glass theme: text size (1.0 = first version)
@@ -132,8 +133,10 @@ class Config:
             sys.exit("THEME must be one of: glass, classic, " + ", ".join(frame_layouts.LAYOUTS))
         if self.globe_position not in ("top", "corner", "text"):
             sys.exit("GLOBE_POSITION must be top, corner or text")
-        if self.globe_style not in ("realistic", "dots"):
-            sys.exit("GLOBE_STYLE must be realistic or dots")
+        if self.globe_style not in ("pastel", "realistic", "dots"):
+            sys.exit("GLOBE_STYLE must be pastel, realistic or dots")
+        if self.globe_badge not in ("capsule", "stack"):
+            sys.exit("GLOBE_BADGE must be capsule or stack")
         if self.qr_link not in ("app", "web", "scheme"):
             sys.exit("QR_LINK must be app, web or scheme")
         if self.globe not in ("always", "abroad", "off"):
@@ -538,7 +541,8 @@ def build_picture(immich: Immich, cfg: Config) -> tuple[bytes, list[str]]:
             if info["head"]:
                 frame_theme.draw_glass(out, info, box, scale=cfg.caption_size / 56,
                                        text_scale=cfg.text_scale, card=cfg.card,
-                                       globe_pos=cfg.globe_position, qr_url=url, qr_size=cfg.qr_size)
+                                       globe_pos=cfg.globe_position, qr_url=url, qr_size=cfg.qr_size,
+                                       badge_style=cfg.globe_badge)
                 return
         else:
             draw_caption(out, caption_lines(asset, immich, cfg), cfg, box)

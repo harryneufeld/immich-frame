@@ -81,7 +81,7 @@ def _land() -> list[tuple[float, float]]:
     return pts
 
 
-GLOBE_STYLE = "realistic"  # realistic | dots; immich_frame sets it from GLOBE_STYLE
+GLOBE_STYLE = "pastel"  # pastel | realistic | dots; immich_frame sets it from GLOBE_STYLE
 
 
 @lru_cache(maxsize=1)
@@ -192,13 +192,58 @@ def _globe_realistic(lat: float, lon: float, size: int) -> Image.Image:
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
+def _globe_pastel(lat: float, lon: float, size: int) -> Image.Image:
+    """Flat, illustrated globe: soft sea blue and sand, white outline, small red map pin. RGBA."""
+    import numpy as np
+    ss = 3
+    S = size * ss
+    R = S / 2 / 1.03
+    c = S / 2
+    lat0 = math.radians(max(-40, min(50, lat)) * 0.85)
+    lon0 = math.radians(lon)
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+    x, y = (xx + 0.5 - c) / R, -(yy + 0.5 - c) / R
+    r2 = x * x + y * y
+    z = np.sqrt(np.clip(1 - r2, 0, 1))
+    rho = np.sqrt(r2) + 1e-9
+    cc = np.arcsin(np.clip(rho, 0, 1))
+    sin_c, cos_c = np.sin(cc), np.cos(cc)
+    la = np.degrees(np.arcsin(np.clip(cos_c * math.sin(lat0) + y * sin_c * math.cos(lat0) / rho, -1, 1)))
+    lo = np.degrees(lon0 + np.arctan2(x * sin_c, rho * cos_c * math.cos(lat0) - y * sin_c * math.sin(lat0)))
+    lo = (lo + 180) % 360 - 180
+    mask, coast, _ = _land_maps()
+    land = np.clip((_sample(mask, la, lo) - 0.35) / 0.3, 0, 1)[..., None]
+    near = _sample(coast, la, lo)[..., None]
+    sea = np.array([124, 170, 186], np.float32) * (1 - near * 0.35) + np.array([160, 198, 206], np.float32) * near * 0.35
+    col = sea * (1 - land) + np.array([236, 224, 196], np.float32) * land
+    col = col * (0.93 + 0.07 * z[..., None])
+    rgba = np.zeros((S, S, 4), np.uint8)
+    rgba[..., :3] = np.clip(col, 0, 255)
+    rgba[..., 3] = (r2 <= 1) * 255
+    img = Image.fromarray(rgba, "RGBA")
+    d = ImageDraw.Draw(img)
+    w = max(2, round(size / 45)) * ss
+    d.ellipse((c - R - w / 2, c - R - w / 2, c + R + w / 2, c + R + w / 2), outline=(255, 255, 255, 230), width=w)
+    # map pin with its tip on the spot
+    p, q = math.radians(lat), math.radians(lon) - lon0
+    px = c + R * math.cos(p) * math.sin(q)
+    py = c - R * (math.cos(lat0) * math.sin(p) - math.sin(lat0) * math.cos(p) * math.cos(q))
+    h, rr, red = R * 0.30, R * 0.10, (235, 72, 60, 255)
+    d.polygon([(px, py), (px - rr * 0.95, py - h + rr * 0.3), (px + rr * 0.95, py - h + rr * 0.3)], fill=red)
+    d.ellipse((px - rr, py - h - rr * 0.4, px + rr, py - h + rr * 1.6), fill=red)
+    d.ellipse((px - rr * 0.38, py - h + rr * 0.22, px + rr * 0.38, py - h + rr * 0.98), fill=(255, 255, 255, 255))
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
 def globe(lat: float, lon: float, size: int) -> Image.Image:
-    """Globe turned towards (lat, lon) with an amber pin. RGBA. GLOBE_STYLE picks realistic or dots."""
-    if GLOBE_STYLE == "realistic":
-        try:
+    """Globe turned towards (lat, lon) with a pin. RGBA. GLOBE_STYLE picks pastel, realistic or dots."""
+    try:
+        if GLOBE_STYLE == "pastel":
+            return _globe_pastel(lat, lon, size)
+        if GLOBE_STYLE == "realistic":
             return _globe_realistic(lat, lon, size)
-        except ImportError:
-            pass  # numpy missing: fall back to the dotted globe
+    except ImportError:
+        pass  # numpy missing: fall back to the dotted globe
     return _globe_dots(lat, lon, size)
 
 
@@ -281,6 +326,50 @@ def frosted(canvas: Image.Image, rect, radius: int, darken: float = 0.50) -> Non
     ImageDraw.Draw(canvas, "RGBA").rounded_rectangle((x0, y0, x1, y1), radius, outline=(255, 255, 255, 46), width=2)
 
 
+def liquid_glass(canvas: Image.Image, rect, radius: int, s: float = 1.0) -> float:
+    """Liquid-glass shape: the photo behind it blurred, a little brighter and more saturated, bent towards the
+    edges like a lens, with a bright rim top-left fading out bottom-right and a soft shadow underneath.
+    Returns the glass's mean brightness (0-255), so the caller can pick the text colour."""
+    import numpy as np
+    from PIL import ImageEnhance
+    x0, y0, x1, y1 = [int(v) for v in rect]
+    w, h = x1 - x0, y1 - y0
+    blur, bend = 16 * s, 18 * s
+    m = int(bend + 2 * blur)
+    sh = Image.new("L", (w + 4 * m, h + 4 * m), 0)
+    ImageDraw.Draw(sh).rounded_rectangle((2 * m, 2 * m, 2 * m + w, 2 * m + h), radius, fill=70)
+    sh = sh.filter(ImageFilter.GaussianBlur(22 * s))
+    canvas.paste((0, 0, 0), (x0 - 2 * m, y0 - 2 * m + int(12 * s)), sh)
+    src = canvas.crop((x0 - m, y0 - m, x1 + m, y1 + m)).filter(ImageFilter.GaussianBlur(blur))
+    a = np.asarray(ImageEnhance.Color(src).enhance(1.25), np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    cx, cy = (w - 1) / 2, (h - 1) / 2
+    qx, qy = np.abs(xx - cx) - (w / 2 - radius), np.abs(yy - cy) - (h / 2 - radius)
+    d = -(np.sqrt(np.maximum(qx, 0) ** 2 + np.maximum(qy, 0) ** 2) + np.minimum(np.maximum(qx, qy), 0) - radius)
+    k = np.clip(1 - d / bend, 0, 1) ** 2  # lens: near the rim, sample from further out
+    nx, ny = xx - cx, yy - cy
+    nl = np.sqrt(nx * nx + ny * ny) + 1e-6
+    sx = np.clip(xx + m + nx / nl * k * bend, 0, a.shape[1] - 1).astype(int)
+    sy = np.clip(yy + m + ny / nl * k * bend, 0, a.shape[0] - 1).astype(int)
+    col = a[sy, sx] * 0.86 + 255 * 0.14
+    v = yy / max(h - 1, 1)
+    col = col * (1 - 0.10 * v[..., None]) + 255 * (0.08 * (1 - v) ** 3)[..., None]
+    aa = np.clip(d + 0.5, 0, 1)
+    canvas.paste(Image.fromarray(np.clip(col, 0, 255).astype("uint8"), "RGB"), (x0, y0),
+                 Image.fromarray((aa * 255).astype("uint8"), "L"))
+    rim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    rd = ImageDraw.Draw(rim)
+    rw = max(2, round(3 * s))
+    rd.rounded_rectangle((0, 0, w - 1, h - 1), radius, outline=(255, 255, 255, 255), width=rw)
+    rd.rounded_rectangle((rw + 1, rw + 1, w - rw - 2, h - rw - 2), radius - rw - 1, outline=(255, 255, 255, 90), width=1)
+    grad = np.clip(1.15 - (xx / w * 0.55 + yy / h * 0.75), 0.18, 1)
+    rim.putalpha(Image.fromarray((np.asarray(rim.getchannel("A"), np.float32) * grad).astype("uint8"), "L"))
+    rim = rim.filter(ImageFilter.GaussianBlur(0.6))
+    canvas.paste(rim, (x0, y0), rim)
+    inside = d > 0
+    return float(col[inside].mean()) if inside.any() else 128.0
+
+
 def _fit(d: ImageDraw.ImageDraw, text: str, fnt, max_w: float, spacing: float = 0) -> str:
     def width(t: str) -> float:
         return d.textlength(t, font=fnt) + spacing * len(t)
@@ -302,11 +391,13 @@ def fade(canvas: Image.Image, box: tuple[int, int, int, int], height: int, stren
 
 def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], scale: float = 1.0,
                text_scale: float = 0.8, card: bool = True, globe_pos: str = "top",
-               qr_url: str = "", qr_size: int = 0) -> None:
+               qr_url: str = "", qr_size: int = 0, badge_style: str = "capsule") -> None:
     """Caption in the bottom-left of `box`. card=False: no frosted card, a soft fade and text shadow instead.
     globe_pos: "top" = small globe with the country name beneath it in the top-right corner;
     "corner" = the same in the bottom-right corner; "text" = globe left of the text.
-    qr_url/qr_size: QR code in the bottom-right corner, level with the bottom of the text."""
+    qr_url/qr_size: QR code in the bottom-right corner, level with the bottom of the text.
+    badge_style (top position): "capsule" = country and globe side by side in a liquid-glass capsule;
+    "stack" = globe with the country beneath it, no background."""
     x0, by0, x1, y1 = box
     t = scale * text_scale          # text sizes
     s = scale * (1 + text_scale) / 2  # globe, padding: shrink half as much as the text
@@ -374,7 +465,9 @@ def draw_glass(canvas: Image.Image, info: dict, box: tuple[int, int, int, int], 
     text_bottom = y + sum(lines_h) - int(4 * t)
     if qr_px:
         stamp_qr(canvas, qr_url, x1 - margin, text_bottom, qr_px)
-    if badge and globe_pos == "top":
+    if badge and globe_pos == "top" and badge_style == "capsule":
+        _capsule_badge(canvas, info, right=x1 - margin, top=by0 + margin, s=s, t=t, has_gps=has_gps)
+    elif badge and globe_pos == "top":
         _corner_badge(canvas, info, right=x1 - margin, top=by0 + margin, s=s, t=t, card=card, has_gps=has_gps)
     elif badge_w:
         _corner_badge(canvas, info, right=x1 - margin - (pad if card else 0) - qr_px - qr_gap,
@@ -433,3 +526,42 @@ def _corner_badge(canvas: Image.Image, info: dict, right: int, s: float, t: floa
         mx, my = x0 + pad + w / 2, y0 + pad + h * 0.55
         canvas.paste((0, 0, 0), (int(mx - rx - m), int(my - ry - m)), glow)
     _paste_with_shadow(canvas, layer, (int(x0), int(y0)), s, shadow=not card)
+
+
+def _capsule_badge(canvas: Image.Image, info: dict, right: int, top: int, s: float, t: float, has_gps: bool) -> None:
+    """Liquid-glass capsule in the top-right corner: country name on the left, globe on the right."""
+    country = (info.get("country") or "").upper()
+    gsize = int(143 * s)
+    inset = int(17 * s)
+    h = gsize + 2 * inset
+    f_c = font("semibold", int(38 * t))
+    track = 6 * t
+    d = ImageDraw.Draw(canvas)
+    tw = d.textlength(country, font=f_c) + track * max(0, len(country) - 1) if country else 0
+    left_pad = int(43 * s)
+    if has_gps and country:
+        w = int(left_pad + tw + int(48 * s) + gsize + inset)
+    elif has_gps:
+        w = h
+    else:
+        w = int(2 * left_pad + tw)
+    x0 = right - w
+    bright = liquid_glass(canvas, (x0, top, right, top + h), h // 2, s)
+    if has_gps:
+        g = globe(info["lat"], info["lon"], gsize)
+        sh = Image.new("RGBA", (gsize + 40, gsize + 40), (0, 0, 0, 0))
+        sh.paste(g, (20, 20), g)
+        shadow = Image.new("RGBA", sh.size, (0, 0, 0, 0))
+        shadow.putalpha(sh.getchannel("A").point(lambda a: a * 60 // 255))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(6 * s))
+        gx, gy = right - inset - gsize, top + inset
+        canvas.paste(shadow, (gx - 20, gy - 20 + int(3 * s)), shadow)
+        canvas.paste(g, (gx, gy), g)
+    if country:
+        ink = (34, 38, 44) if bright > 165 else (250, 248, 244)
+        asc, desc = f_c.getmetrics()
+        x = x0 + left_pad
+        y = top + h / 2 - (asc + desc) / 2 + int(2 * t)
+        for ch in country:
+            d.text((x, y), ch, font=f_c, fill=ink)
+            x += d.textlength(ch, font=f_c) + track
