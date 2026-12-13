@@ -705,7 +705,27 @@ class Status:
             cls.last = state
 
 
+def tv_power_state(cfg: Config) -> str | None:
+    """The TV's own power state from its REST API: "on", "standby", or None if it doesn't say.
+    In standby the Frame often stays on the network and its Art Mode channel may still answer,
+    so this is the reliable way to tell whether the screen is actually on."""
+    try:
+        r = requests.get(f"http://{cfg.tv_host}:8001/api/v2/", timeout=4)
+        r.raise_for_status()
+        state = (r.json().get("device") or {}).get("PowerState")
+        return str(state).lower() if state else None
+    except requests.RequestException as e:
+        raise TVUnreachable(str(e).splitlines()[0][:150]) from None
+    except ValueError:
+        return None
+
+
 def run_once(cfg: Config, immich: Immich) -> None:
+    # Is the TV switched on at all? Standby counts as off.
+    power = tv_power_state(cfg)
+    if power is not None and power != "on":
+        Status.report("standby", f"TV is switched off ({power}) - waiting until it's on")
+        return
     # Ask the TV first, so we don't download and build pictures nobody will see.
     try:
         art = connect_tv(cfg)

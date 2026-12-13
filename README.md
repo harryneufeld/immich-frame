@@ -86,7 +86,7 @@ IMMICH_URL=http://… IMMICH_API_KEY=… python immich_frame.py --preview test.j
 
 ## Good to know
 
-- **The TV must be in Art Mode or switched on.** When the Frame is fully off (long press on the power button), it can't be reached. The script logs this and tries again next round.
+- **Nothing is uploaded while the TV is off.** Before each round it asks the TV for its power state (`http://<TV_HOST>:8001/api/v2/`). In standby the Frame often stays on the network, so this check is what keeps it from uploading to a dark screen. It starts again on its own once the TV is on. If the Art Mode motion sensor has only turned the screen dark, the TV still counts as on.
 - **Art Mode on 2024 and newer Frames.** Samsung changed the Art Mode API in recent firmware. If uploads fail, change the `samsungtvws` line in `requirements.txt` to the fork mentioned there, then rebuild.
 - **Let the TV handle brightness.** The Frame's own Art Mode settings, such as the brightness sensor and the motion sensor that turns the screen off, keep working as normal.
 
